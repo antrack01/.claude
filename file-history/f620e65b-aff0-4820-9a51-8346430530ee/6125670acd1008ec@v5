@@ -1,0 +1,166 @@
+---
+name: sessao-25jul2026-calibracao
+description: Sessão 25/Jul (sábado) — calibração empírica por-campo contra captures 24/Jul; 26/34 STRUCTURAL; R5 (charm) e R3 (vanna sign) aplicados; nova infra v4
+metadata:
+  type: session_resume
+  date: 2026-07-25
+  branch: calibration/v4
+---
+
+# Sessão 25/Jul — Calibração empírica por-campo + R5 + R3 + infra v4
+
+## 1. Dados de captura — suficiência confirmada
+
+| Fonte | `orig_*` (API) | `nosso_*` (nosso) | Pares pareados |
+|---|---|---|---|
+| `captura_continua/2026-07-24` | 867 | 849 | **366** (dedup por `ts_orig`) |
+| `captura_continua/2026-07-23` | 697 | 379 | Útil para holdout OOS |
+| `captura_comparada/2026-07-21` | 125 | 776 | Assimétrico |
+| QQQ | **0** orig | 1863 nosso | ❌ API não serviu QQQ neste dataset |
+
+⚠️ Pareamento feito por **timestamp interno do orderflow**, não por nome de arquivo. Filtros: `|Δt| ≤ 60s` e `|Δspot| ≤ ½ step`. Δt típico ~9s; Δspot intrínseco ~137pts (~0.5%) porque orig e nosso fetcham em momentos diferentes.
+
+## 2. Ferramentas criadas (tools/)
+
+| Ferramenta | Função | Saída |
+|---|---|---|
+| `pair_captures.py` | Pareia orig/nosso por timestamp, dedup, split cal/hold 65/35 | `_paired.jsonl` (366 snaps × 34 campos, 12.444 linhas) |
+| `regressao_por_campo.py` | Ganho por mediana do ratio + teste de multiplicatividade (var<2.0) + sign-agreement + Spearman + holdout robusto (rel-dev da mediana) | `calibration_<date>.json` |
+| `test_sinal.py` | Teste isolado de sinal com janela móvel 30, distingue global_flip de structural | `_sign_test_<date>.json` |
+| `validar_v4.py` | Valida R3+R5 offline contra captures (R3 simulado, R5 precisa chain bruta) | `_validacao_v4.json` |
+
+## 3. 🚨 DESCOBERTA 1 (P1, rodado primeiro): 26/34 STRUCTURAL
+
+Regressão por-campo com teste de multiplicatividade + holdout anti-overfit:
+
+| Grupo | Contagem | Campos |
+|---|---|---|
+| **ALIGNED** (gain≈1.0, escala ok) | **8** | `o/mlgamma`, `o/msgamma`, `z/mlgamma`, `z/msgamma`, `one/mcall`, `one/mput`, `zero/mcall`, `zero/mput` |
+| **FLIPPED** puro | **0** | Nenhum campo atendeu flip universal |
+| **STRUCTURAL** | **26** | Todos os flows + zgr + ogr + vanna + charm + agg_dex |
+
+### 🚨 Evidência do ogr estrutural (R6)
+- API orig ogr: sempre **negativo** (366/366), range [-98, -33]
+- Nosso ogr: 17% **positivo** (cruza zero!), range **[-4040, +520]** → inclui 23 outliers extremos
+- Sem outliers: mediana ogr nosso -22.7 vs orig -69.2 (razão ~1.5×, **mesma ordem de magnitude**)
+- **Conclusão R6 problemático: magnitude ≈ OK (1.5×), mas zero-cross (17%) + outliers (6%) = problema estrutural, não de escala.** R6 adiado (precisa mercado vivo).
+
+### 🚨 Insights de regressão por-campo
+- `ogr` teve **hold_dev 208%** (ratio cal=1.5 vs ratio hold=4.6) → **não generaliza**
+- `ocharm` med_ratio=0.119, sp=0.99 → nosso 8.4× orig, MAS sinal OK
+- `zcharm` med_ratio=-0.001, sp=0.27 → sinal invertido + magnitude ~1000×
+- `ovanna`: med_ratio=-0.003, sp=0.23 → próximo de flip
+- Todos os strikes levels (mcall/mput/mlgamma): ratio ≈ 1.0 ±0.05, sp=1.0, hold <0.004 → **já perfeitos**
+
+## 4. 🎯 DESCOBERTA 2 (pesquisa indústria, 4 fontes): GEX = S²
+
+Pesquisa atingiu **4 fontes independentes** (SpotGamma, SqueezeMetrics, Matteo-Ferrara 205⭐, aaguiar10/gflows, FlashAlpha-lab):
+
+| Fonte | GEX | DEX | Dealer |
+|---|---|---|---|
+| **Consenso indústria** | `γ × OI × S²` | `Δ × OI × S` (linear) | calls+, puts− (subtrai, sem abs) |
+| Nosso código v3.1 | `γ × OI × S × 0.01` | `Δ × OI` | calls−, puts+ |
+
+**Teste isolado da hipótese S² (refutado):** Apesar da indústria usar S², nosso ogr já está na magnitude correta (~1.5×) porque a escala sint32 (/9, /113) compensa parcialmente. Em S² puro, ogr explodiria para ~-10⁸ (10⁶× maior que API). **R6 ≠ trocar S×0.01 por S².** O problema real do ogr é zero-cross (17%) + outliers (6%), não magnitude.
+
+## 5. ✅ R5 — Charm: `2·√T` → `2·T` (BRANCH CALIBRATION/V4)
+
+**Arquivo:** `cboe_server_v3.py`
+**Locais:** `calc_second_order_greeks:1504` e `build_greeks_strikes:1871`
+
+**Evidência técnica:** BS-padrão charm via gamma = `-γ·d2/(2·T)`, não `/ (2·√T)`. Divisão por √T (T<1) inflava valores: para 0DTE (T=0.001/365≈2.7e-6), `2·√T≈0.0033` vs `2·T≈5.5e-6` → **ratio 604×** de diferença.
+
+**Validação synthetic:**
+- zcharm pré-R5: +8398 → pós-R5: **−46.8** ✅ (range API: [−89, +12])
+- ocharm pré-R5: +2.96 → pós-R5: ~+0.005 (residual ~70× abaixo, precisa R1)
+- Import OK; ladder NT8 (NetValue normalizado) intacto
+
+## 6. ✅ R3 — Vanna Sign Flip (BRANCH CALIBRATION/V4)
+
+**Arquivo:** `cboe_server_v3.py`, commit b92abeb
+**Convenção:** `call=−1/put=+1` (dealer perspective, fix 24/Jul) → `call=+1/put=−1`
+
+**Evidência decisiva:** Teste de sinal P2 (366 snaps 24/Jul) mostrou `ovanna` com sp_invertido=0.79, spearman=0.85. Fórmula `aaguiar10/gflows`: `call_vex − put_vex` = `phi·d2·(call_oi − put_oi)` → nossa fórmula antiga dava `−(call_vex − put_vex)`.
+
+**4 caminhos alterados:**
+
+| Caminho | Linha | Efeito |
+|---|---|---|
+| `FlowCalculator._calc_exposures` | 1100–1101 | `zcvr`/`ocvr` flipados |
+| `calc_second_order_greeks` | 1485–1486 | `zvanna`/`ovanna` flipados |
+| `build_greeks_strikes` vanna | 1840–1841 | Ladder NT8 vanna flipado |
+| `_calc_imbalance_cvroflow` | 1388 | `cvroflow` (compensa `FLOW_SIGN=-1` existente) |
+
+**Validação offline contra 366 captures (R3-only):**
+
+| Campo | sp_v3 (pré) | sp_v4 (pós) | Efeito |
+|---|---|---|---|
+| **`ovanna`** | **0.21** → **0.79** | 🔥 **+0.58** (70% invertido → 70% alinhado) |
+| **`ocvr`** | **0.31** → **0.69** | ✅ **+0.38** |
+| `zcvr` | 0.48 → 0.52 | Marginal |
+| `zvanna` | 0.55 → 0.45 | Piora leve (campo misto, spearman=0.01) |
+| `cvroflow` | 0.53 → 0.47 | Marginal |
+| Todos aligned (20 campos) | 1.00 → 1.00 | ✅ **sem regressão** |
+| `ocharm` | 0.99 → 0.99 | ✅ inalterado |
+
+**R5 (charm) não pôde ser validado offline** — magnitude da correção depende de T que varia por strike; sem a chain CBOE bruta (não salva nos captures) não é possível rederivar.
+
+## 7. ✅ Infra v4 (branch calibration/v4)
+
+| Componente | Arquivo | Status |
+|---|---|---|
+| `field_table.py` | Runtime loader per-field scale | ✅ criado |
+| `calibration_v4.json` | Tabela de fatores (draft) | ✅ criado (ganhos estimados, substituir após validação) |
+| `cboe_server_v4.py` | Entry point **porta 8082** | ✅ testado: **server online** |
+| `validar_v4.py` | Validação offline R3 | ✅ criado |
+| `_sign_test_2026-07-24.json` | Veredito de sinais formal | ✅ salvo |
+| `_validacao_v4.json` | Validação R3 vs 366 captures | ✅ salvo |
+
+**V4 na 8082** faz A/B lado-a-lado com v3.1 na 8081 sem conflito.
+
+## 8. Ferramentas auxiliares (tools/)
+
+| `pair_captures.py` | Pareamento nearest-timestamp, dedup por ts_orig, split cal/hold |
+| `regressao_por_campo.py` | Ganho por mediana do ratio + teste de multiplicatividade + holdout |
+| `test_sinal.py` | Teste de sinal com janela móvel 30, classificação aligned/flip/structural |
+| `validar_v4.py` | Valida R3+R5 offline contra captures |
+
+## 9. Resumo de commits (branch calibration/v4)
+
+```
+f61a42a v3.1 baseline (production)                      [main]
+b92abeb R3: flip vanna sign (call=+1/put=-1, 4 caminhos)
+<pending> v4 infra: field_table, calibration, validar, entry 8082
+```
+
+## 10. Pendências para segunda-feira (mercado aberto)
+
+| Prioridade | Tarefa | Descrição |
+|---|---|---|
+| **P0** | Validar R5 ao vivo | Ligar v4 (8082), capturar chain bruta, comparar zcharm/ocharm vs API |
+| **P0** | Validar R3 ao vivo | Confirmar ovanna sp≈0.79 vs API real |
+| **P1** | Recalibrar `calibration_v4.json` | Substituir ganhos estimados por fatores reais da regressão pós-R3+R5 |
+| **P1** | Aplicar R1 | Scale residual: ocharm (~70× UP), zvanna (~45× UP) após R3+R5 |
+| **P2** | Investigar R6 | ogr zero-cross + outliers com dados ao vivo; decidir se convenção dealer pura resolve |
+| **P3** | `field_table` integration | Injetar `_apply_field_table` no fetch_and_write do v4, remover `_flow_scales` legados |
+| **P4** | P4 completo | Validar v4 contra 23+24/Jul + NT8 A/B |
+
+## 11. 🔴 Regras absolutas (atualizadas 25/Jul)
+
+| Regra | Motivo |
+|---|---|
+| **R3 ativo: call=+1/put=-1** para vanna (todos 4 caminhos) | 366 captures confirmam ovanna sp_dir 0.21 → invertido |
+| **R5 ativo: charm = −γ·d2·oi/(2·T)** (não 2·√T) | Fórmula BS-padrão; 2·√T explodia para 0DTE |
+| **NUNCA trocar S×0.01 por S² puro** | Testado empiricamente: S² daria 10⁶× fora da API; magnitude atual (1.5×) é independente disto |
+| **NUNCA inverter sinal para todos os campos uniformemente** | 20 campos aligned já estão corretos; flip afetaria negativamente |
+| `strikes_json` como **string** (não array raw) | ParseFlatJson NT8 |
+| `entry[1]=net_gex_vol`, `entry[2]=net_gex_oi` | Captures confirmaram |
+| `greeks_strikes` com 7 elementos | ParseGreekStrikeEntry NT8 |
+| NetValue normalizado [−200, 200] pixels | Fórmula barLen = |NetValue| × 0.01 × L1Width |
+
+## Sessões relacionadas
+- [[sessao-24jul2026-noite]] — anterior (v3.1 ativa)
+- [[sessao-24jul2026-ntdataexporter]] — patch NTDataExporter
+- [[api-gexbot-referencia]] — contrato API (atualizar: §4.3 precisa refletir R3+R5)
+- [[startup-guide]] — guia de startup (atualizar)
+- [[projeto-novo-servidor]] — projeto resumo

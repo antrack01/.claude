@@ -1,0 +1,116 @@
+---
+name: sessao-21jul2026-resume
+description: Ponto de retomada — 21/Jul/2026 19:00 BRT — sentiment corrigido
+metadata:
+  type: session_resume
+  date: 2026-07-21
+---
+
+# Ponto de Retomada — 21/Jul/2026 (19:00 BRT)
+
+## ✅ Estado Atual
+- **Servidor**: `cboe_server_v2.py` — 2.695 linhas, 48 funções, compila OK
+- **Mudanças da sessão**: FlowCalculator reestruturado, zgr/zcvr agora absolutos, gexoflow ativado
+- **Tasks restantes**: Testar ao vivo com mercado abrindo (22/Jul 10:30 BRT)
+
+---
+
+## Análise dos Captures da API Original (8108 arquivos)
+
+Comparamos os dados da API GexBot real com nosso servidor e descobrimos **discrepâncias fundamentais**:
+
+### 1. zgr NÃO é delta EMA — é exposição ABSOLUTA
+**API Original**: zgr = gamma_exp (exposição gamma total, valores -500 a +270)
+**Nosso (ANTES)**: zgr = EMA do delta entre ciclos (decaía a zero em ~30min)
+**Nosso (DEPOIS)**: zgr = gamma_exp absoluto ✅
+
+### 2. gexoflow/dexoflow são imbalance-based (não delta)
+**API Original**: gexoflow = Σ(buy_gex - sell_gex) × GEXOFLOW_SCALE (valores -4.7 a +5.8)
+**Nosso (ANTES)**: gexoflow = 0 (df_raw não passado no update)
+**Nosso (DEPOIS)**: gexoflow via _calc_imbalance_gexoflow com df_raw ✅
+
+### 3. cvroflow é vanna-based (não gamma*scale)
+**API Original**: cvroflow via vanna imbalance (valores -9.6 a +1.9)
+**Nosso (ANTES)**: cvroflow = smooth_zcvr × GEXOFLOW_SCALE (escala errada: 0.0001)
+**Nosso (DEPOIS)**: cvroflow via _calc_imbalance_cvroflow ✅
+
+### 4. one_* flows existem e são não-zero (QQQ)
+**API Original**: one_dexoflow até ±3.51, one_gexoflow até ±2.15 (para QQQ)
+**Nosso (ANTES)**: Hardcoded "0"
+**Nosso (DEPOIS)**: Valores reais do FlowCalculator ✅
+
+### 5. Poll retorna records repetidos
+NT indicador usa since_ts = timestamp do primeiro item recebido.
+Records se repetem entre polls até since_ts avançar.
+
+---
+
+## Correções Aplicadas Nesta Sessão (21/Jul 17:00-19:00)
+
+### Bloco 1: chain_strikes/greeks_strikes (17:00-17:36)
+- **z_mlgamma/z_msgamma → volume-based**: calc_gex_levels agora usa net_gex_vol_arr
+- **net_gex_oi/net_gex_vol → call - put**: dealer perspective em build_chain_strikes
+- **gamma net_val → call_val - put_val + spot*0.01**: em build_greeks_strikes
+- **NQ scaling de valores**: _scale_chain_strikes_nq e _scale_greeks_strikes_nq
+
+### Bloco 2: FlowCalculator — zgr/zcvr absolutos + flows (17:36-19:00)
+- **zgr = exp_z["gamma_exp"]** (absoluto, remove delta/EMA)
+- **zcvr = exp_z["vanna_exp"]** (absoluto, remove delta/EMA)
+- **ogr/ocvr** = all-DTE exposições absolutas
+- **cvroflow** via _calc_imbalance_cvroflow (vanna-based, não gamma*scale)
+- **df_raw** passado no update() (ativou gexoflow/dexoflow/cvroflow)
+- **_classify_stk_side** corrigido: last_trade_price adicionado
+- **one_* flows** des-hardcodeados
+
+### Código removido
+- `_prev_gamma_z`, `_prev_gamma_all`, `_prev_dex_all` (não usados)
+- `_smooth_zgr`, `_smooth_ogr` (EMA de gamma removido)
+- `_zero_flow()` (não mais necessário)
+- `_prev_stk` (dead code, nunca usado)
+
+---
+
+## Tasks para Amanhã (22/Jul)
+
+1. **Iniciar servidor** com mercado abrindo (10:30 BRT)
+   ```bash
+   cd D:\SPECT\RTI-Local\novo-servidor
+   python cboe_server_v2.py
+   ```
+
+2. **Validar sentiment_local** — deve mostrar zgr/zcvr reais (não zero), gexoflow/dexoflow/cvroflow não-zero
+
+3. **Validar RT_GammaLevels_Local** — deve continuar funcionando (zero_gamma, z_mlgamma, etc.)
+
+4. **Comparar com captura dupla** se possível:
+   ```bash
+   python captura_dupla.py --compare --interval 60
+   ```
+
+5. **Verificar NQ flow scaling** — zgr NQ atualmente = zgr QQQ (sem escala)
+   - Original NQ zgr = ~8.8× QQQ zgr (não 41× que seria o ratio)
+   - Decidir em mercado se escala por ratio ou mantém cópia
+
+## Checklists de Validação Visual (NT)
+
+| Indicador | Antes | Depois esperado |
+|-----------|-------|-----------------|
+| Ladder ClassicVolume | Só "pos" | "pos" + "neg" balanceados |
+| Ladder Gamma | Nenhuma barra | Barras visíveis ambos lados |
+| Sentiment (zgr) | Decaía a zero pós-close | Mantém valor real |
+| Sentiment (gexoflow) | Zero (bug) | Valores -5 a +5 |
+| Sentiment (one_* flows) | Zero (hardcoded) | Valores reais |
+| Gamma Levels | Funcionando | ✅ Intacto |
+
+## Arquivos do Projeto
+- `D:\SPECT\RTI-Local\novo-servidor\cboe_server_v2.py` — ✅ 2.695 linhas
+- `D:\SPECT\RTI-Local\novo-servidor\captura_dupla.py` — OK
+- `D:\SPECT\RTI-Local\novo-servidor\validador_estrutural.py` — OK
+- `D:\SPECT\RTI-Local\novo-servidor\validar_numerico.py` — OK
+- `D:\SPECT\GBX-ORIGIN-V3\proxy_dumps\captures\` — 8108 captures de referência
+
+## Sessões Relacionadas
+- [[sessao-21jul2026]] — Manhã: fórmulas, dexoflow
+- [[sessao-21jul2026-parte2]] — Tarde: NDX real, calibração
+- [[cboe-server-v2]] — Projeto: documentação completa
+- [[cboe-server-procotolos]] — Protocolos técnicos

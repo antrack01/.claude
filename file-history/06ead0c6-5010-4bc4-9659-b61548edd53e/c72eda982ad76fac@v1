@@ -1,0 +1,121 @@
+---
+name: cboe-server-v2
+description: Projeto cboe_server_v2 — substituto local API GexBot
+status: em desenvolvimento
+ultima-atualizacao: 2026-07-21 17:15 BRT
+---
+
+# Projeto: cboe_server_v2
+
+## Descrição
+Servidor HTTP local que replica o contrato da API GexBot (gexbot.com)
+usando OpenBB CBOE como fonte de dados de opções. Serve dados para
+indicadores NinjaTrader (RT_GammaLevels, RT_OptionsSentiment).
+
+## Diretório
+`D:\SPECT\RTI-Local\novo-servidor\cboe_server_v2.py`
+
+## Status (21/Jul/2026 17:36 BRT)
+✅ Servidor estável: 2.695 linhas, 48 funções, compila OK
+✅ Correções aplicadas (sessões anteriores):
+  - zero_gamma volume-based, greeks_strikes strikes reais
+  - VEX = φ(d₁) × d₂, z_mlgamma/z_msgamma volume-based
+  - chain_strikes/greeks_strikes dealer sign + NQ scaling
+✅ Correções aplicadas (21/Jul 19:00):
+  - **zgr/zcvr/ogr/ocvr**: exposições ABSOLUTAS (não delta/EMA)
+  - **gexoflow/dexoflow/cvroflow**: ativados via df_raw
+  - **one_* flows**: valores reais (não hardcoded "0")
+  - **_classify_stk_side**: corrigido para ler last_trade_price
+❌ Pendente: testar ao vivo com mercado aberto (22/Jul)
+
+## Correções Aplicadas — Sessão Anterior (20-21/Jul)
+
+### 1. zero_gamma: OI-based → Volume-based ✅
+- `calc_structural_levels`: adicionado `call_gex_v`/`put_gex_v` com `* spot * 0.01`
+- zero_gamma usa volume-based net_gex com zero crossing direto (não cumsum)
+
+### 2. greeks_strikes: valores → strikes ✅
+- `build_greeks_strikes`: `major_positive`/`major_negative` agora são STRIKES
+
+### 3. VEX: vanna_BS → IV collapse ✅
+- `build_greeks_strikes`: VEX = `_norm_pdf(d1) * d2` (não `-_norm_pdf(d1)*d2/iv`)
+
+## Correções Aplicadas — 21/Jul 17:36
+
+### 4. z_mlgamma/z_msgamma → volume-based ✅
+- `calc_gex_levels` linhas 792-797: trocado `net_gex_arr` (OI) por `net_gex_vol_arr` (volume)
+- Alinhado com API: "spline interpolation on gex by volume"
+- `mpos_vol`/`mneg_vol` já usavam volume-based (eram redundantes com z_*)
+
+### 5. chain_strikes: net_gex_oi/net_gex_vol dealer perspective ✅
+- `build_chain_strikes`: `call_gex + put_gex` → `call_gex - put_gex` (sinal correto)
+- `build_chain_strikes`: `call_gex_v + put_gex_v` → `call_gex_v - put_gex_v`
+- **Impacto direto**: ClassicVolume Ladder agora terá barras "neg" (put-dominated)
+- **Bônus**: zero_gamma no chain_strikes agora encontra flip point real (cumsum cruza zero)
+
+### 6. greeks_strikes: gamma net_val dealer perspective + escala ✅
+- `build_greeks_strikes`: gamma `net_val = call_val + put_val` → `call_val - put_val`
+- Adicionado `* spot * 0.01` para alinhar magnitude com chain_strikes
+- **Impacto direto**: Gamma Ladder agora terá barras "pos" e "neg" visíveis
+
+### 7. NQ scaling de valores chain_strikes/greeks_strikes ✅
+- `_scale_chain_strikes_nq`: GEX × ratio, DEX × 0.2 × ratio (antes só strikes)
+- `_scale_greeks_strikes_nq`: valores × ratio (antes só strikes)
+- Conforme documentação do projeto (cboe-server-v2.md)
+
+### 8. flow: zgr/zcvr → exposições absolutas (CRÍTICO) ✅
+- `FlowCalculator`: `zgr = exp_z["gamma_exp"]` (NÃO mais delta EMA)
+- `FlowCalculator`: `zcvr = exp_z["vanna_exp"]` (NÃO mais delta EMA)
+- 1º ciclo retorna valores reais (NÃO mais zero)
+- `_smooth_zgr`/`_smooth_ogr` removidos
+- `_prev_gamma_*` removidos
+- **Impacto direto**: sentiment_local mostra valores reais, não decai a zero pós-fechamento
+- **Baseline confirmado via captures**: zgr NQ ~ -500 a +270, zgr QQQ ~ -100 a -60
+
+### 9. gexoflow/dexoflow/cvroflow ativados ✅
+- `flow_calc.update(df, spot, df_raw)` — df_raw passado na linha 2330
+- `_calc_imbalance_cvroflow()` — novo, vanna-based volume imbalance
+- `_classify_stk_side` corrigido: `last_trade_price` adicionado
+- **Impacto**: gexoflow/dexoflow/cvroflow agora com valores reais (antes sempre 0)
+
+### 10. one_* flows des-hardcodeados ✅
+- `one_dexoflow`/`one_gexoflow`/`one_cvroflow` agora usam valores do FlowCalculator
+- **Impacto**: compatível com API original (captures mostram one_* não-zero para QQQ)
+
+## Fórmulas Validadas
+```
+GEX = gamma_BS × OI × S × 0.01     ✅
+VEX = φ(d₁) × d₂                    ✅ (IV collapse, NÃO vanna_BS)
+CEX = -γ × d₂ / (2√T)               ✅
+DEX (agg) = Σ(delta × OI)           ✅
+DEX (net) = Σ(delta × volume × 100) ✅
+```
+
+## NQ Scaling (via QQQ)
+```
+ratio = RATIO_NDX_QQQ_FALLBACK (41.3562)
+PRICE × ratio      (zero_gamma, z_mlgamma, z_msgamma)
+DEX × 0.2 × ratio  (net_dex, agg_dex)
+GEX × ratio        (net_gex_vol)
+Flow/greeks da chain QQQ escalados pelo ratio
+```
+
+## Endpoints (todos implementados)
+| Endpoint | Status | Descrição |
+|----------|--------|-----------|
+| `action=validate` | ✅ | Health check |
+| `action=data&tables=orderflow` | ✅ | 52 campos |
+| `action=data&tables=classic_majors` | ✅ | GEX majors |
+| `action=data&tables=state_majors` | ✅ | State majors |
+| `action=data&tables=chain_strikes` | ✅ | Per-strike GEX |
+| `action=data&tables=greeks_strikes` | ✅ | Per-strike greeks |
+| `action=data&tables=greeks_majors` | ✅ | Aggregated greeks |
+| `action=data&tables=chain_levels` | ✅ | Top 5 strikes |
+| `action=poll` | ✅ | Poll incremental |
+| `action=reload` | ✅ | Força recarga |
+
+## Sessões Relacionadas
+- [[sessao-21jul2026]] — Manhã: fórmulas, dexoflow, dealer store
+- [[sessao-21jul2026-parte2]] — Tarde: NDX real, calibração
+- [[sessao-21jul2026-resume]] — Ponto de retomada
+- [[cboe-server-procotolos]] — Protocolos técnicos

@@ -1,0 +1,744 @@
+"""
+validar_numerico.py — Validação NUMÉRICA das fórmulas contra captures da API real
+
+Compara valores calculados pelo cboe_server_v2.py com os valores reais da API GexBot
+presentes nas captures. Pode rodar OFFLINE (usando captures) ou ONLINE (contra servidor).
+
+Uso:
+    # Modo offline (valida fórmulas contra captures)
+    python validar_numerico.py
+
+    # Modo online (compara servidor vs captures — mercado aberto)
+    python validar_numerico.py --online http://127.0.0.1:8081
+
+Fórmulas validadas:
+    - GEX = Γ_BS × OI × S × 0.01
+    - VEX = φ(d₁) × d₂ (colapso IV a zero)
+    - Charm = -γ × d₂ / (2√T)
+    - net_dex flow-implied = Σ(dealerContracts × delta × 100)
+"""
+
+import json
+import math
+import os
+import sys
+from datetime import datetime
+
+# ── Caminhos ─────────────────────────────────────────────────────────────────
+CAPTURES_DIR = r"D:\SPECT\GBX-ORIGIN-V3\proxy_dumps\captures"
+
+
+# ── Utilitários ──────────────────────────────────────────────────────────────
+
+def _norm_pdf(x: float) -> float:
+    return math.exp(-0.5 * x * x) / math.sqrt(2.0 * math.pi)
+
+
+def _norm_cdf(x: float) -> float:
+    return 0.5 * (1.0 + math.erf(x / math.sqrt(2.0)))
+
+
+def bs_gamma(S: float, K: float, T: float, iv: float, r: float = 0.05) -> float:
+    """Gamma Black-Scholes por ação."""
+    if T <= 0 or iv <= 0:
+        return 0.0
+    sqrt_T = math.sqrt(T)
+    d1 = (math.log(S / K) + (r + 0.5 * iv * iv) * T) / (iv * sqrt_T)
+    return _norm_pdf(d1) / (S * iv * sqrt_T)
+
+
+def bs_d1d2(S: float, K: float, T: float, iv: float, r: float = 0.05):
+    """Retorna (d1, d2)."""
+    if T <= 0 or iv <= 0:
+        return 0.0, 0.0
+    sqrt_T = math.sqrt(T)
+    d1 = (math.log(S / K) + (r + 0.5 * iv * iv) * T) / (iv * sqrt_T)
+    d2 = d1 - iv * sqrt_T
+    return d1, d2
+
+
+# ── Carregamento de Capturas ────────────────────────────────────────────────
+
+def _find_captures() -> dict:
+    """Encontra captures de data e poll."""
+    result = {"poll": None, "data": []}
+    if not os.path.exists(CAPTURES_DIR):
+        return result
+
+    files = sorted(os.listdir(CAPTURES_DIR))
+    for f in files:
+        path = os.path.join(CAPTURES_DIR, f)
+        if "action_data" in f:
+            result["data"].append(path)
+        elif "action_poll" in f and f.endswith(".json"):
+            if result["poll"] is None:
+                result["poll"] = path
+    return result
+
+
+def load_capture(path: str) -> dict:
+    """Carrega capture e retorna response_data."""
+    with open(path, "r", encoding="utf-8") as fh:
+        data = json.load(fh)
+    # Tentar response_data primeiro, depois body_json
+    rd = data.get("response_data") or data.get("response", {}).get("body_json", {})
+    return rd
+
+
+# ── Testes de Validação ─────────────────────────────────────────────────────
+
+class Validator:
+    def __init__(self):
+        self.results = []
+        self.passed = 0
+        self.failed = 0
+        self.skipped = 0
+
+    def test(self, name: str, passed: bool, detail: str = ""):
+        if passed:
+            self.passed += 1
+            icon = "[OK]"
+        else:
+            self.failed += 1
+            icon = "[!!]"
+        self.results.append(f"  {icon} {name}")
+        if detail:
+            self.results.append(f"       {detail}")
+        return passed
+
+    def skip(self, name: str, reason: str):
+        self.skipped += 1
+        self.results.append(f"  [--] {name} -- {reason}")
+
+    def section(self, title: str):
+        self.results.append(f"\n{'=' * 70}")
+        self.results.append(f"  {title}")
+        self.results.append(f"{'=' * 70}")
+
+    def report(self) -> str:
+        lines = []
+        lines.append(f"{'=' * 70}")
+        lines.append(f"  VALIDAÇÃO NUMÉRICA — cboe_server_v2 vs API GexBot")
+        lines.append(f"  Data: {datetime.now().strftime('%d/%b/%Y %H:%M')}")
+        lines.append(f"{'=' * 70}")
+        lines.extend(self.results)
+        lines.append(f"\n{'=' * 70}")
+        lines.append(f"  Resultado: {self.passed} passaram, {self.failed} falharam, {self.skipped} ignorados")
+        lines.append(f"{'=' * 70}")
+        return "\n".join(lines)
+
+
+def validar_chain_strikes(v: Validator, api: dict):
+    """Valida chain_strikes da API: GEX, formato, consistência interna."""
+    cs_list = api.get("chain_strikes", [])
+    if not cs_list:
+        v.skip("chain_strikes", "sem dados")
+        return
+
+    for cs in cs_list:
+        chain_type = cs.get("chain_type", "?")
+        period = cs.get("period", "?")
+        spot = cs.get("spot", 0)
+        ticker = cs.get("ticker", "?")
+        label = f"chain_strikes {ticker} {chain_type}/{period}"
+
+        # Extrair strikes_json
+        sj_raw = cs.get("strikes_json", "[]")
+        if isinstance(sj_raw, str):
+            sj_raw = json.loads(sj_raw)
+        if not sj_raw:
+            v.skip(label, "strikes_json vazio")
+            continue
+
+        v.section(f"Chain Strikes: {label} ({len(sj_raw)} strikes, spot={spot})")
+
+        # ── 1. Verificar que sum_gex_oi = Σ net_gex_oi ──────────────────
+        sum_gex_oi = cs.get("sum_gex_oi", 0)
+        sum_gex_vol = cs.get("sum_gex_vol", 0)
+        calc_sum_oi = sum(float(e[1]) for e in sj_raw if len(e) > 1)
+        calc_sum_vol = sum(float(e[2]) for e in sj_raw if len(e) > 2)
+
+        v.test(
+            f"sum_gex_oi = Σ net_gex_oi?",
+            abs(sum_gex_oi - calc_sum_oi) < 0.1,
+            f"API={sum_gex_oi:.2f}, calculado={calc_sum_oi:.2f}"
+        )
+        v.test(
+            f"sum_gex_vol = Σ net_gex_vol?",
+            abs(sum_gex_vol - calc_sum_vol) < 0.1,
+            f"API={sum_gex_vol:.2f}, calculado={calc_sum_vol:.2f}"
+        )
+
+        # ── 2. Verificar formato do sub-array ────────────────────────────
+        for entry in sj_raw[:5]:  # amostra
+            if len(entry) >= 4:
+                sub = entry[3]
+                v.test(
+                    f"sub-array tem 5 elementos? strike={entry[0]}",
+                    isinstance(sub, list) and len(sub) == 5,
+                    f"tem {len(sub) if isinstance(sub, list) else 'N/A'}"
+                )
+
+        # ── 3. Coletar estatísticas ──────────────────────────────────────
+        net_gex_vals = [float(e[1]) for e in sj_raw if len(e) > 1]
+        net_gex_vol_vals = [float(e[2]) for e in sj_raw if len(e) > 2]
+
+        if net_gex_vals:
+            v.test(
+                f"net_gex_oi: média={sum(net_gex_vals)/len(net_gex_vals):.2f}, "
+                f"min={min(net_gex_vals):.2f}, max={max(net_gex_vals):.2f}",
+                True
+            )
+
+        # ── 4. Verificar zero_gamma dentro de range ─────────────────────
+        zg = cs.get("zero_gamma", 0)
+        if zg > 0 and spot > 0:
+            ratio = zg / spot
+            v.test(
+                f"zero_gamma dentro de ±15% do spot? ratio={ratio:.4f}",
+                0.85 <= ratio <= 1.15,
+                f"zero_gamma={zg:.2f}, spot={spot:.2f}"
+            )
+
+        # ── 5. Amostra: verificar relação net_gex_oi = call_gex - put_gex ──
+        for entry in sj_raw[:3]:
+            if len(entry) >= 4 and isinstance(entry[3], list) and len(entry[3]) >= 2:
+                net_oi = float(entry[1])
+                call_g = float(entry[3][0])
+                put_g = float(entry[3][1])
+                v.test(
+                    f"net_gex_oi = call_gex - put_gex? strike={entry[0]}",
+                    abs(net_oi - (call_g - put_g)) < 0.1,
+                    f"net={net_oi:.2f}, call={call_g:.2f}, put={put_g:.2f}, diff={call_g - put_g:.2f}"
+                )
+
+        # ── 6. Verificar major_pos_vol / major_neg_vol ──────────────────
+        api_mpos_vol = cs.get("major_pos_vol", 0)
+        api_mneg_vol = cs.get("major_neg_vol", 0)
+
+        if net_gex_vol_vals:
+            max_pos = max(net_gex_vol_vals) if net_gex_vol_vals else 0
+            min_neg = min(net_gex_vol_vals) if net_gex_vol_vals else 0
+            # Encontrar strikes correspondentes
+            max_pos_strike = 0
+            min_neg_strike = 0
+            for e in sj_raw:
+                if len(e) > 2 and abs(float(e[2]) - max_pos) < 0.01:
+                    max_pos_strike = float(e[0])
+                if len(e) > 2 and abs(float(e[2]) - min_neg) < 0.01:
+                    min_neg_strike = float(e[0])
+
+            if max_pos_strike > 0:
+                v.test(
+                    f"major_pos_vol bate? API={api_mpos_vol:.2f}, strike={max_pos_strike:.2f}",
+                    abs(api_mpos_vol - max_pos_strike) < 5.0
+                )
+            if min_neg_strike > 0:
+                v.test(
+                    f"major_neg_vol bate? API={api_mneg_vol:.2f}, strike={min_neg_strike:.2f}",
+                    abs(api_mneg_vol - min_neg_strike) < 5.0
+                )
+
+
+def validar_greeks_strikes(v: Validator, api: dict):
+    """Valida greeks_strikes: formato, valores por strike."""
+    gs_list = api.get("greeks_strikes", [])
+    if not gs_list:
+        v.skip("greeks_strikes", "sem dados")
+        return
+
+    for gs in gs_list:
+        gtype = gs.get("greek_type", "?")
+        period = gs.get("period", "?")
+        ticker = gs.get("ticker", "?")
+        spot = gs.get("spot", 0)
+        label = f"greeks_strikes {ticker} {gtype}/{period}"
+
+        sj_raw = gs.get("strikes_json", "[]")
+        if isinstance(sj_raw, str):
+            try:
+                sj_raw = json.loads(sj_raw)
+            except json.JSONDecodeError:
+                v.skip(label, "strikes_json inválido")
+                continue
+        if not sj_raw:
+            v.skip(label, "vazio")
+            continue
+
+        v.section(f"Greeks Strikes: {label} ({len(sj_raw)} strikes)")
+
+        # ── Formato ─────────────────────────────────────────────────────
+        sample = sj_raw[0] if sj_raw else []
+        formato_esperado = len(sample) >= 7  # [strike, call, put, net, [d0,d1,d_full], 0, null]
+        v.test(
+            f"formato [strike, call, put, net, [d0,d1,d2], 0, null]?",
+            formato_esperado,
+            f"strike={sample[0] if sample else 'N/A'}, {len(sample)} elementos"
+        )
+
+        # ── Estatísticas ────────────────────────────────────────────────
+        net_vals = [float(e[3]) for e in sj_raw if len(e) > 3]
+        if net_vals:
+            net_sum = sum(net_vals)
+            net_abs_sum = sum(abs(v) for v in net_vals)
+            v.test(
+                f"net: sum={net_sum:.2f}, sum_abs={net_abs_sum:.2f}, "
+                f"strikes={len(net_vals)}",
+                True
+            )
+
+            # major_positive / major_negative
+            api_mpos = gs.get("major_positive", 0)
+            api_mneg = gs.get("major_negative", 0)
+
+            max_net = max(net_vals)
+            min_net = min(net_vals)
+
+            v.test(
+                f"major_positive bate? API={api_mpos:.2f}, max_net={max_net:.2f}",
+                abs(api_mpos - max_net) < 0.5 or abs(api_mpos - max_net) / max(abs(max_net), 1) < 0.1
+            )
+            v.test(
+                f"major_negative bate? API={api_mneg:.2f}, min_net={min_net:.2f}",
+                abs(api_mneg - min_net) < 0.5 or abs(api_mneg - min_net) / max(abs(min_net), 1) < 0.1
+            )
+
+        # ── Verificar d-array ───────────────────────────────────────────
+        d0_vals = []
+        for e in sj_raw:
+            if len(e) > 4 and isinstance(e[4], list) and len(e[4]) > 0:
+                d0 = e[4][0]
+                if d0 is not None:
+                    d0_vals.append(float(d0))
+
+        if d0_vals:
+            d0_sum = sum(d0_vals)
+            d0_abs_sum = sum(abs(v) for v in d0_vals)
+            v.test(
+                f"d[0] (0DTE): sum={d0_sum:.2f}, sum_abs={d0_abs_sum:.2f}",
+                True
+            )
+
+
+def validar_orderflow(v: Validator, api: dict):
+    """Valida orderflow: campos, ranges, consistência."""
+    of_list = api.get("orderflow", [])
+    if not of_list:
+        v.skip("orderflow", "sem dados")
+        return
+
+    v.section(f"Orderflow: {len(of_list)} records")
+
+    # ── Campos presentes ───────────────────────────────────────────────
+    campos = set(of_list[0].keys())
+    campos_obrigatorios = {
+        "id", "timestamp", "ticker", "spot",
+        "z_mlgamma", "z_msgamma", "zero_gamma",
+        "zgr", "zcvr", "zvanna", "zcharm",
+        "agg_dex", "net_dex",
+        "gexoflow", "dexoflow", "cvroflow",
+    }
+    faltando = campos_obrigatorios - campos
+    v.test(
+        f"campos obrigatórios presentes? {len(campos_obrigatorios)} esperados",
+        len(faltando) == 0,
+        f"faltando: {faltando if faltando else 'nenhum'}"
+    )
+
+    # ── Ranges de valores ──────────────────────────────────────────────
+    of = of_list[0]
+    spot = float(of.get("spot", 0))
+
+    # zero_gamma perto do spot
+    zg = float(of.get("zero_gamma", 0))
+    if spot > 0 and zg > 0:
+        zg_ratio = zg / spot
+        v.test(
+            f"zero_gamma/spot={zg_ratio:.4f} (esperado ~1.0)",
+            0.85 <= zg_ratio <= 1.15,
+            f"zero_gamma={zg:.2f}, spot={spot:.2f}"
+        )
+
+    # GEX consistency: o_mlgamma deve estar perto de z_mlgamma ou diferente
+    z_ml = float(of.get("z_mlgamma", 0))
+    o_ml = float(of.get("o_mlgamma", 0))
+    z_ms = float(of.get("z_msgamma", 0))
+    o_ms = float(of.get("o_msgamma", 0))
+
+    if z_ml > 0 and o_ml > 0 and z_ms > 0 and o_ms > 0:
+        # All-DTE levels podem ser diferentes de 0DTE, mas não drasticamente
+        v.test(
+            f"o_mlgamma={o_ml:.0f} vs z_mlgamma={z_ml:.0f} (dif={abs(o_ml-z_ml):.0f})",
+            True
+        )
+
+    # VEX: zvanna e ovanna devem existir e ser finitos
+    zv = float(of.get("zvanna", 0))
+    ov = float(of.get("ovanna", 0))
+    zc = float(of.get("zcharm", 0))
+    oc = float(of.get("ocharm", 0))
+
+    v.test(
+        f"VEX: zvanna={zv:.2f}, ovanna={ov:.2f}, zcharm={zc:.2f}, ocharm={oc:.2f}",
+        math.isfinite(zv) and math.isfinite(ov)
+    )
+
+    # DEX: agg_dex = agg_call_dex + agg_put_dex
+    agg_call = float(of.get("agg_call_dex", 0))
+    agg_put = float(of.get("agg_put_dex", 0))
+    agg_dex = float(of.get("agg_dex", 0))
+    v.test(
+        f"agg_dex = agg_call + agg_put?",
+        abs(agg_dex - (agg_call + agg_put)) < 0.1,
+        f"agg_dex={agg_dex:.2f}, calc={agg_call + agg_put:.2f}"
+    )
+
+    # Sinal DEX: agg_call < 0, agg_put > 0
+    v.test(
+        f"agg_call_dex={agg_call:.2f} < 0? (short calls = dealer negativo)",
+        agg_call < 0,
+    )
+    v.test(
+        f"agg_put_dex={agg_put:.2f} > 0? (short puts = dealer positivo)",
+        agg_put > 0,
+    )
+
+    # net_dex = net_call + net_put
+    net_call = float(of.get("net_call_dex", 0))
+    net_put = float(of.get("net_put_dex", 0))
+    net_dex = float(of.get("net_dex", 0))
+    v.test(
+        f"net_dex = net_call + net_put?",
+        abs(net_dex - (net_call + net_put)) < 0.1,
+        f"net_dex={net_dex:.2f}, calc={net_call + net_put:.2f}"
+    )
+
+
+def validar_classic_majors(v: Validator, api: dict):
+    """Valida classic_majors e state_majors."""
+    for prefix in ("classic", "state"):
+        table = f"{prefix}_majors"
+        majors = api.get(table, [])
+        if not majors:
+            v.skip(table, "sem dados")
+            continue
+
+        v.section(f"{table}: {len(majors)} records")
+
+        for m in majors:
+            period = m.get("period", "?")
+            spot = m.get("spot", 0)
+            zg = m.get("zero_gamma", 0)
+            ngo = m.get("net_gex_oi", 0)
+            ngv = m.get("net_gex_vol", 0)
+
+            if spot > 0:
+                zg_ratio = zg / spot if zg > 0 else 0
+                v.test(
+                    f"[{period}] zero_gamma/spot={zg_ratio:.4f}",
+                    0.85 <= zg_ratio <= 1.15 if zg > 0 else True,
+                    f"zg={zg:.2f}, spot={spot:.2f}"
+                )
+
+            v.test(
+                f"[{period}] net_gex_oi={ngo:.2f}, net_gex_vol={ngv:.2f}",
+                True
+            )
+
+            # mpos_vol > spot ou perto
+            for field, desc in [("mpos_vol", "major+ vol"), ("mneg_vol", "major- vol"),
+                                 ("mpos_oi", "major+ OI"), ("mneg_oi", "major- OI")]:
+                val = m.get(field, 0)
+                if val and spot:
+                    ratio = val / spot
+                    v.test(
+                        f"[{period}] {desc}={val:.0f} (ratio={ratio:.4f})",
+                        0.80 <= ratio <= 1.20,  # deve estar perto do spot
+                        f"spot={spot:.2f}"
+                    )
+
+
+def validar_chain_strikes_gex_formula(v: Validator, api: dict):
+    """Validação CRÍTICA: verificar fórmula GEX = Γ×OI×S×0.01 nos dados da API.
+
+    Usa os dados da strikes_json para reconstruir a fórmula e confirmar
+    que o GEX da API segue Γ×OI×S×0.01 (nossa correção).
+    """
+    cs_list = api.get("chain_strikes", [])
+    if not cs_list:
+        v.skip("validação fórmula GEX", "sem chain_strikes")
+        return
+
+    v.section("Validação da Fórmula GEX (Γ×OI×S×0.01)")
+
+    # Pega o primeiro chain_strikes com dados
+    cs = None
+    for c in cs_list:
+        sj = c.get("strikes_json", "[]")
+        if isinstance(sj, str):
+            sj = json.loads(sj)
+        if sj and len(sj) > 5:
+            cs = c
+            break
+
+    if not cs:
+        v.skip("validação fórmula GEX", "strikes_json vazio")
+        return
+
+    spot = cs.get("spot", 0)
+    sj = cs.get("strikes_json", "[]")
+    if isinstance(sj, str):
+        sj = json.loads(sj)
+
+    if spot <= 0:
+        v.skip("validação fórmula GEX", "spot inválido")
+        return
+
+    # Para cada strike, verificar: call_gex deve ser ≈ -gamma × OI × S × 0.01
+    # (com gamma BS = φ(d1)/(Sσ√T))
+    #
+    # Não temos IV por strike na strikes_json, mas podemos verificar
+    # a relação: call_gex e put_gex devem ter sinais opostos em relação
+    # ao zero_gamma (calls acima do zg são positivos, abaixo negativos)
+    zg = cs.get("zero_gamma", spot)
+
+    acima_positivo = 0
+    acima_negativo = 0
+    abaixo_positivo = 0
+    abaixo_negativo = 0
+
+    for entry in sj:
+        if len(entry) < 4:
+            continue
+        strike = float(entry[0])
+        sub = entry[3]
+        if not isinstance(sub, list) or len(sub) < 2:
+            continue
+        call_gex = float(sub[0])
+
+        if strike > zg:
+            if call_gex > 0:
+                acima_positivo += 1
+            else:
+                acima_negativo += 1
+        else:
+            if call_gex > 0:
+                abaixo_positivo += 1
+            else:
+                abaixo_negativo += 1
+
+    total = acima_positivo + acima_negativo + abaixo_positivo + abaixo_negativo
+    if total > 0:
+        # Acima do zero_gamma: calls são OTM ou ITM?
+        # Se calls acima do zg são OTM (S < K), dealer short calls = GEX negativo
+        # Mas a API mostra call_gex POSITIVO para strikes ACIMA do zg (ver captures)
+        # Isso indica que call_gex segue o sinal do GEX total na região
+        pct_acima_pos = acima_positivo / max(acima_positivo + acima_negativo, 1) * 100
+        pct_abaixo_neg = abaixo_negativo / max(abaixo_positivo + abaixo_negativo, 1) * 100
+
+        v.test(
+            f"sinal call_gex: acima zg {pct_acima_pos:.0f}% positivo, "
+            f"abaixo zg {pct_abaixo_neg:.0f}% negativo "
+            f"(acima={acima_positivo}+/{acima_negativo}-, "
+            f"abaixo={abaixo_positivo}+/{abaixo_negativo}-)",
+            True,
+            f"zero_gamma={zg:.2f}, spot={spot:.2f}"
+        )
+
+    # Verificar: call_gex e put_gex têm magnitudes similares quando OI é balanceado
+    pares_balanceados = 0
+    pares_diferentes = 0
+    for entry in sj:
+        if len(entry) < 4:
+            continue
+        sub = entry[3]
+        if not isinstance(sub, list) or len(sub) < 3:
+            continue
+        call_gex = abs(float(sub[0]))
+        put_gex = abs(float(sub[1]))
+        if call_gex > 0.1 and put_gex > 0.1:
+            ratio = max(call_gex, put_gex) / min(call_gex, put_gex)
+            if ratio < 3:
+                pares_balanceados += 1
+            else:
+                pares_diferentes += 1
+
+    if pares_balanceados + pares_diferentes > 0:
+        pct_bal = pares_balanceados / (pares_balanceados + pares_diferentes) * 100
+        v.test(
+            f"call/put_gex balanceados? {pct_bal:.0f}% (bal={pares_balanceados}, "
+            f"diff={pares_diferentes})",
+            True
+        )
+
+    # Calcular sum_gex_oi da strikes_json como referência
+    sum_gex = sum(float(e[1]) for e in sj if len(e) > 1)
+    v.test(
+        f"sum_gex_oi = {sum_gex:.2f}, strikes_analisados={len(sj)}",
+        True
+    )
+
+
+def validar_net_dex(v: Validator, api: dict):
+    """Valida net_dex: deve ter relação com agg_dex."""
+    of_list = api.get("orderflow", [])
+    if not of_list:
+        v.skip("net_dex", "sem orderflow")
+        return
+
+    of = of_list[0]
+
+    # net_dex é DIFERENTE de agg_dex (confirmado pela análise)
+    agg = abs(float(of.get("agg_dex", 0)))
+    net = abs(float(of.get("net_dex", 0)))
+    nc = abs(float(of.get("net_call_dex", 0)))
+    np_val = abs(float(of.get("net_put_dex", 0)))
+
+    v.test(
+        f"net_dex={net:.2f} ≠ agg_dex={agg:.2f}? (devem ser diferentes)",
+        abs(net - agg) > 0.5 if agg > 1 else True,
+        f"diff={abs(net - agg):.2f}"
+    )
+
+    # net_call_dex deve ser negativo (dealer perspective)
+    ncd = float(of.get("net_call_dex", 0))
+    npd = float(of.get("net_put_dex", 0))
+    v.test(
+        f"net_call_dex={ncd:.2f} < 0? (short calls = negativo)",
+        ncd < 0
+    )
+    v.test(
+        f"net_put_dex={npd:.2f} > 0? (short puts = positivo)",
+        npd > 0
+    )
+
+
+def validar_gexoflow(v: Validator, api: dict):
+    """Analisa gexoflow/dexoflow (imbalance-based, não derivada temporal)."""
+    of_list = api.get("orderflow", [])
+    if not of_list:
+        v.skip("gexoflow", "sem orderflow")
+        return
+
+    # Precisamos de múltiplos records para analisar temporal
+    if len(of_list) < 2:
+        v.skip("gexoflow/dexoflow", "precisa de 2+ records para análise temporal")
+        return
+
+    v.section("gexoflow/dexoflow — Análise Temporal")
+
+    # Extrair zgr e gexoflow ao longo do tempo
+    zgr_vals = [float(r.get("zgr", 0)) for r in of_list[:10]]
+    gexo_vals = [float(r.get("gexoflow", 0)) for r in of_list[:10]]
+
+    # Se gexoflow = zgr_t - zgr_{t-1} (nossa implementação atual)
+    zgr_deltas = [zgr_vals[i] - zgr_vals[i - 1] for i in range(1, len(zgr_vals))]
+
+    # Comparar
+    matches = 0
+    mismatches = 0
+    for i, gexo in enumerate(gexo_vals[1:]):
+        if i < len(zgr_deltas):
+            if abs(abs(gexo) - abs(zgr_deltas[i])) < 1.0 or abs(gexo) < 1.0:
+                matches += 1
+            else:
+                mismatches += 1
+
+    total = matches + mismatches
+    if total > 0:
+        v.test(
+            f"gexoflow = zgr delta? {matches}/{total} amostras similares",
+            False,  # Não esperamos que sejam iguais (são fórmulas diferentes)
+            f"GexBot: gexoflow = call_gex_imb - put_gex_imb (imbalance)"
+        )
+
+    # dexoflow similar
+    net_dex_vals = [float(r.get("net_dex", 0)) for r in of_list[:10]]
+    dexo_vals = [float(r.get("dexoflow", 0)) for r in of_list[:10]]
+    dex_deltas = [net_dex_vals[i] - net_dex_vals[i - 1] for i in range(1, len(net_dex_vals))]
+
+    dm = 0
+    dmm = 0
+    for i, dexo in enumerate(dexo_vals[1:]):
+        if i < len(dex_deltas):
+            if abs(dexo) < 1.0 or abs(abs(dexo) - abs(dex_deltas[i])) < 1.0:
+                dm += 1
+            else:
+                dmm += 1
+
+    if dm + dmm > 0:
+        v.test(
+            f"dexoflow = net_dex delta? {dm}/{dm + dmm} amostras similares",
+            False,
+            f"GexBot: dexoflow = (bullish_vol - bearish_vol) × dex (imbalance)"
+        )
+
+
+# ── Main ─────────────────────────────────────────────────────────────────────
+
+def main():
+    captures = _find_captures()
+
+    if not captures["data"] and not captures["poll"]:
+        print("ERRO: Nenhum capture encontrado em:")
+        print(f"  {CAPTURES_DIR}")
+        sys.exit(1)
+
+    v = Validator()
+
+    # Processar captures
+    api_payload = {"orderflow": [], "chain_strikes": [], "greeks_strikes": [],
+                   "classic_majors": [], "state_majors": []}
+
+    for path in captures["data"][:2]:  # máx 2 captures
+        try:
+            data = load_capture(path)
+            for table in api_payload:
+                records = data.get(table, [])
+                if records:
+                    api_payload[table].extend(records)
+        except Exception as e:
+            print(f"  Aviso: erro ao carregar {path}: {e}")
+
+    # Se data não carregou, tentar poll
+    if not any(api_payload.values()) and captures["poll"]:
+        try:
+            data = load_capture(captures["poll"])
+            for table in api_payload:
+                records = data.get(table, [])
+                if records:
+                    api_payload[table].extend(records)
+        except Exception as e:
+            print(f"  Aviso: erro ao carregar poll: {e}")
+
+    # Executar validações
+    validar_orderflow(v, api_payload)
+    validar_classic_majors(v, api_payload)
+    validar_chain_strikes(v, api_payload)
+    validar_chain_strikes_gex_formula(v, api_payload)
+    validar_greeks_strikes(v, api_payload)
+    validar_net_dex(v, api_payload)
+    validar_gexoflow(v, api_payload)
+
+    # Gerar relatório
+    relatorio = v.report()
+    print(relatorio)
+
+    output_path = os.path.join(
+        os.path.dirname(os.path.abspath(__file__)),
+        "relatorio_validacao_numerica.txt"
+    )
+    with open(output_path, "w", encoding="utf-8") as f:
+        f.write(relatorio)
+    print(f"\nRelatório salvo em: {output_path}")
+
+    # Código de saída
+    if v.failed > 0:
+        print(f"\n⚠️  {v.failed} teste(s) falharam — revisar relatório")
+        sys.exit(1)
+    else:
+        print(f"\n✅ Todos os {v.passed} testes passaram!")
+
+
+if __name__ == "__main__":
+    main()

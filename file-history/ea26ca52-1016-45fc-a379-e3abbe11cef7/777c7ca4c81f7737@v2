@@ -1,0 +1,5 @@
+@echo off
+title Servidor RTI-Local cboe_server_v3
+cd /d D:\SPECT\RTI-Local\novo-servidor\barchart_integration
+python cboe_server_v3.py --refresh 60
+pause

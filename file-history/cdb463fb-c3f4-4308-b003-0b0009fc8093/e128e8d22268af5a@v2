@@ -1,0 +1,448 @@
+---
+name: api-gexbot-referencia
+description: Referência técnica completa da API GexBot — formatos, campos, fórmulas, tipos — versão 1.0
+metadata:
+  type: reference
+  source: captures_originais + site_gexbot + engenharia_reversa
+  data_atualizacao: 2026-07-22
+---
+
+# API GexBot — Referência Técnica Completa
+
+## 1. Visão Geral
+
+API REST que expõe métricas GEX/DEX/Sentiment para opções de índices (QQQ, NQ_NDX, etc.).
+Nosso servidor (`cboe_server_v2.py`) replica o contrato localmente em `http://127.0.0.1:8081/indicator-api`.
+
+**Fonte original confirmada**: `github.com/nfa-llc/quant-historical`, `main.py` — lista `ACTIVE_TICKERS` com 47 tickers nativos.
+
+---
+
+## 2. Endpoints
+
+### 2.1 Todos os Endpoints
+
+| Endpoint | Implementado | Descrição |
+|----------|:-----------:|-----------|
+| `action=validate` | ✅ | Health check |
+| `action=data&tables=...` | ✅ | Retorna dataset completo |
+| `action=poll&since_ts=X&tables=...` | ✅ | Poll com filtro timestamp |
+| `action=reload` | ✅ | Força recarga imediata |
+| `GET /{ticker}/classic/majors` | ❌ | Majors específicos por ticker |
+| `GET /{ticker}/state/majors` | ❌ | State majors |
+| `GET /{ticker}/classic/{category}/maxchange` | ❌ | Maiores variações GEX |
+| WebSocket `/ws` | ❌ | Streaming em tempo real |
+
+### 2.2 Poll URL (o que o NT usa)
+
+```
+GET /indicator-api?action=poll
+  &hwid={machine_hwid}
+  &license_key={key}
+  &ticker={NQ_NDX|QQQ}
+  &since_ts={unix_timestamp}
+  &tables=orderflow,classic_majors,state_majors,chain_strikes,greeks_strikes
+```
+
+Retorna JSON com chaves para cada tabela solicitada.
+
+---
+
+## 3. Contrato de Campos — API Original
+
+### 3.1 orderflow (40 campos)
+
+Fields obtidos do capture `orig_raw_134012.json` (22/Jul/2026):
+```
+id:           int       — timestamp × 1000
+timestamp:    int       — unix seconds
+datetime:     str       — "YYYY-MM-DD HH:mm:ss"
+date:         str       — "YYYY-MM-DD"
+ticker:       str       — "QQQ" | "NQ_NDX"
+spot:         float
+z_mlgamma:    float     — zero-dte major level (positive gamma) (strike)
+z_msgamma:    float     — zero-dte major level (negative gamma) (strike)
+o_mlgamma:    float     — all-dte major level (positive) (strike)
+o_msgamma:    float     — all-dte major level (negative) (strike)
+zero_mcall:   float     — zero-dte call wall strike
+zero_mput:    float     — zero-dte put wall strike
+one_mcall:    float     — all-dte call wall
+one_mput:     float     — all-dte put wall
+zcvr:         float     — zero-dte convexity exposure (vanna agg)
+ocvr:         float     — all-dte convexity exposure
+zgr:          float     — zero-dte gamma exposure (net gamma agg)
+ogr:          float     — all-dte gamma exposure
+zvanna:       float     — zero-dte vanna exposure
+ovanna:       float     — all-dte vanna exposure
+zcharm:       float     — zero-dte charm exposure
+ocharm:       float     — all-dte charm exposure
+agg_dex:      float     — aggregated delta exposure (0DTE)
+one_agg_dex:  float     — aggregated delta exposure (all-DTE)
+agg_call_dex: float     — aggregated call delta
+one_agg_call_dex: float
+agg_put_dex:  float     — aggregated put delta
+one_agg_put_dex: float
+net_dex:      float     — net delta exposure (call + put)
+one_net_dex:  float
+net_call_dex: float
+one_net_call_dex: float
+net_put_dex:  float
+one_net_put_dex: float
+dexoflow:     float     — delta orderflow imbalance
+one_dexoflow: float
+gexoflow:     float     — gamma orderflow imbalance
+one_gexoflow: float
+cvroflow:     float     — convexity (vanna) orderflow imbalance
+one_cvroflow: float
+```
+
+**A API Original NÃO retorna**: `state_zero_gamma`, `state_mpos_vol`, `state_mneg_vol`, `state_net_gex_vol`, `min_dte`, `sec_min_dte` — estes são campos locais adicionados por nós.
+
+### 3.2 classic_majors (14 campos)
+
+```
+id:           int
+timestamp:    int
+datetime:     str
+date:         str
+ticker:       str
+period:       str       — "zero" | "full"
+spot:         float
+mpos_vol:     float     — strike com maior GEX por volume
+mpos_oi:      float     — strike com maior GEX por OI
+mneg_vol:     float     — strike com menor GEX por volume
+mneg_oi:      float     — strike com menor GEX por OI
+zero_gamma:   float     — centro do complexo GEX (strike)
+net_gex_vol:  float     — soma total de GEX por volume
+net_gex_oi:   float     — soma total de GEX por OI
+```
+
+### 3.3 state_majors (11 campos)
+
+```
+id:           int
+timestamp:    int
+datetime:     str
+date:         str
+ticker:       str
+period:       str
+spot:         float
+mpos_vol:     float
+mneg_vol:     float
+zero_gamma:   float
+net_gex_vol:  float
+```
+
+**Nota**: `state_majors` NÃO tem `mpos_oi`, `mneg_oi`, `net_gex_oi`.
+
+### 3.4 chain_strikes (16 campos)
+
+```
+id:             int
+timestamp:      int
+datetime:       str
+date:           str
+ticker:         str
+chain_type:     str       — "classic" | "state"
+period:         str       — "zero" | "full"
+spot:           float
+zero_gamma:     float
+major_pos_vol:  float     — strike com maior positive GEX (volume)
+major_neg_vol:  float     — strike com maior negative GEX (volume)
+major_pos_oi:   float     — strike com maior positive GEX (OI)
+major_neg_oi:   float     — strike com maior negative GEX (OI)
+sum_gex_vol:    float     — Σ de net_gex_vol em todos os strikes
+sum_gex_oi:     float     — Σ de net_gex_oi em todos os strikes
+strikes_json:   str       — JSON string com array de entries
+```
+
+#### strikes_json format (chain_strikes)
+
+Array serializado como JSON string. Cada entry:
+
+```
+[strike: float, net_gex_vol: float, net_gex_oi: float, [n0, n1, n2, n3, n4, n5]]
+  indices:     [0]            [1]              [2]             [3]
+```
+
+⚠️ **CONFIRMADO VIA CAPTURES (22/Jul)**: entry[1]=net_gex_vol, entry[2]=net_gex_oi
+(Corrigido em 23/Jul — anteriormente documentado como invertido)
+
+Onde `[3]` é um inner array de 6 elementos:
+```
+inner[0] = NetValue usado no NT ladder (call_gex - put_gex, OI-based) — escala pixels
+inner[1] = call_gex (OI-based)
+inner[2] = put_gex (OI-based)
+inner[3] = call_dex (agg, OI-based)
+inner[4] = put_dex (agg, OI-based)
+inner[5] = net_dex (agg, OI-based)
+```
+
+**NT interpretação** (via `ParseChainStrikeEntry`):
+- `Strike = entry[0]` → posição Y no ladder
+- `Value1 = entry[1]` → net_gex_vol (não usado pelo ladder)
+- `Value2 = entry[2]` → net_gex_oi (não usado pelo ladder)
+- `NetValue = inner[0]` → COMPRIMENTO da barra em pixels
+
+**Fórmula de barra no NT**:
+```
+barLen = |NetValue| * 0.01 * L1Width
+com L1Width default = 100 → barLen = |NetValue| pixels
+```
+
+**Valores típicos (API original, NQ_NDX)**:
+- 140 strikes (step ~$8.3, range ±2% spot ~28771-29931)
+- NetValue near spot: ~[-200, 200] pixels (normalizado)
+- sum_gex_oi: ~-2600
+- sum_gex_vol: ~-2300
+
+### 3.5 greeks_strikes (12 campos)
+
+```
+id:               int
+timestamp:        int
+datetime:         str
+date:             str
+ticker:           str
+greek_type:       str     — "gamma" | "delta" | "vanna" | "charm"
+period:           str     — "zero" | "full"
+spot:             float
+major_positive:   float   — strike com maior greek value positivo
+major_negative:   float   — strike com maior greek value negativo
+major_long_gamma: float
+major_short_gamma: float
+strikes_json:     str     — JSON string com array de entries
+```
+
+#### strikes_json format (greeks_strikes)
+
+Array serializado como JSON string. Cada entry tem 7 elementos:
+
+```
+[strike, val1, val2, netValue, [d1, d2, d3], extra, None]
+    [0]    [1]    [2]     [3]       [4]         [5]   [6]
+```
+
+**NT interpretação** (via `ParseGreekStrikeEntry`):
+- `Strike = entry[0]`
+- `Value1 = entry[1]` (call_val)
+- `Value2 = entry[2]` (put_val)
+- `NetValue = entry[3]` → comprimento da barra em pixels
+- `[d1,d2,d3] = entry[4]` — inner array (não usado, só precisa existir)
+- `extra = entry[5]` — default 0
+- `None = entry[6]` — sempre null
+
+**Valores típicos (API original, gamma, NQ_NDX)**:
+- 141 strikes
+- NetValue near spot: ~-185 (barLen ≈ 185px)
+- val1 (call): ~0.16
+- val2 (put): ~0.18
+
+### 3.6 greeks_majors (12 campos)
+
+```
+id:             int
+timestamp:      int
+datetime:       str
+date:           str
+ticker:         str
+greek_type:     str     — "gamma" | "delta" | "vanna" | "charm"
+period:         str     — "zero" | "full"
+spot:           float
+major_positive: float   — strike max positive
+major_negative: float   — strike max negative
+major_long_gamma: float
+major_short_gamma: float
+```
+
+**API Original NÃO tem**: `major_positive_value`, `major_negative_value`.
+
+### 3.7 chain_levels (19 campos)
+
+```
+id:         int
+timestamp:  int
+datetime:   str
+date:       str
+ticker:     str
+chain_type: str
+period:     str
+spot:       float
+pos1..pos5: float   — top 5 strikes positive GEX
+neg1..neg5: float   — top 5 strikes negative GEX
+```
+
+---
+
+## 4. Fórmulas (do site GexBot + engenharia reversa)
+
+### 4.1 Fórmulas Oficiais (do site gexbot.com)
+
+```
+GEX = 100 × 𝛄 × OI × S × S × 1%
+    = gamma × OI × S²                  (pois 100 × 0.01 = 1)
+
+DEX = 100 × Δ × OI × S
+    = delta × OI × S × 100
+
+VEX (GexBot) = -vanna × IV × OI       (colapso IV a zero)
+Charm = 100 × charm × OI × S / (365 × 24)  ($/hr)
+```
+
+### 4.2 Fórmulas Implementadas no Nosso Servidor
+
+```
+GEX (call) = gamma_BS × call_oi × spot × 0.01
+DEX (agg) = Σ(delta × OI)                           — dealer perspective
+DEX (net) = Σ(delta × volume × 100)
+zgr/zcvr  = Σ(exposições absolutas)
+gexoflow  = imbalance(buy_gex - sell_gex) × scale   — volume-based
+```
+
+### 4.3 Diferenças Conhecidas
+
+| Métrica | Original | Nosso | Fator |
+|---------|----------|-------|-------|
+| GEX call | gamma × OI × S² | gamma × OI × S × 0.01 | S/0.01 = 100S |
+| sum_gex_oi | ~127 (NQ) | ~-45M (QQQ→NQ) | ~354k× |
+| sum_gex_vol | ~14930 (NQ) | ~9M (QQQ→NQ) | ~600× |
+| zgr | ~+1855 (NQ) | ~-600 (QQQ calibrado) | sinal+magnitude |
+| zero_gamma | ~29239 (NQ) | ~29125 (QQQ→NQ) | ~0.4% |
+
+---
+
+## 5. Ladder NinjaTrader — Como Funciona
+
+### 5.1 Fontes de Dados (LadderDataSource)
+
+| Fonte | Dados | Usa |
+|-------|-------|-----|
+| ClassicVolume | chain_strikes.ClassicStrikes | NetValue = inner[0] |
+| ClassicOI | chain_strikes.ClassicStrikes | NetValue = inner[0] |
+| StateVolume | chain_strikes.StateStrikes | NetValue = inner[0] |
+| StateOI | chain_strikes.StateStrikes | NetValue = inner[0] |
+| Delta | greeks_strikes.DeltaStrikes | NetValue = entry[3] |
+| Gamma | greeks_strikes.GammaStrikes | NetValue = entry[3] |
+| Vanna | greeks_strikes.VannaStrikes | NetValue = entry[3] |
+| Charm | greeks_strikes.CharmStrikes | NetValue = entry[3] |
+
+### 5.2 Parser NT — ParseChainStrikeEntry
+
+```csharp
+// Entrada:  "[strike, val1, val2, [n1, n2, n3, n4, n5]]"
+// Extrai:   strike = parts[0], val1 = parts[1], val2 = parts[2]
+//           inner = [n1,n2,n3,n4,n5] → NetValue = n1
+```
+
+**BUG CRÍTICO**: `ParseFlatJson` (usado para extrair campos individuais do JSON de resposta) NÃO lê arrays aninhados. O parser caseiro para no primeiro `,` dentro do array. **Solução**: strikes_json deve ser serializado como STRING JSON (quoted) na resposta HTTP, não como array raw.
+
+### 5.3 Parser NT — ParseGreekStrikeEntry
+
+```csharp
+// Entrada:  "[strike, val1, val2, netValue, [d1,d2,d3], extra, None]"
+// Extrai:   strike = parts[0], val1 = parts[1], val2 = parts[2]
+//           netValue = parts[3] (tudo antes do primeiro '[')
+//           inner array [d1,d2,d3] ignorado (só precisa existir)
+```
+
+**REQUISITO**: O entry precisar ter um inner array `[...]` após os 4 primeiros valores. Sem ele, o parser retorna null e o Gamma/Delta/Vanna/Charm ladders ficam vazios.
+
+### 5.4 Renderização da Barra
+
+```csharp
+barLen = |NetValue| * 0.01 * L1Width
+// L1Width default = 100 (porcentagem)
+// → barLen = |NetValue| pixels
+// L1Width = 50 → barLen = |NetValue| × 0.5
+```
+
+**NetValue DEVE estar em escala de pixels** (~0-200 para barras razoáveis com L1Width=100).
+
+---
+
+## 6. Correções Aplicadas no cboe_server_v2.py
+
+### 6.1 Linha do Tempo
+
+| Data | Correção | Arquivo |
+|------|----------|---------|
+| 20/Jul | CSV_HEADER 52 campos, NQ scaling, zero_gamma fix | `cboe_server_v2.py` |
+| 21/Jul | zgr/zcvr absolutos, gexoflow ativado, FlowCalculator | `cboe_server_v2.py` |
+| 22/Jul manhã | NDX real, calibração zgr (19.3×), vanna dealer perspective, poll ISO→int | `cboe_server_v2.py` |
+| 22/Jul tarde | major_* fields, greeks_majors/chain_levels, sleep threading.Event, tipos int/float | `cboe_server_v2.py` |
+| 22/Jul noite | **string→float** no orderflow (`_f` helper), pre-load CSV types | `cboe_server_v2.py` |
+| 22/Jul noite | **strikes_json como string** (ParseFlatJson fix), normalize NetValue para pixels [-200,200] | `cboe_server_v2.py` |
+| 22/Jul noite | **greeks_strikes formato** corrigido com inner array [0,0,0] e None | `cboe_server_v2.py` |
+| 22/Jul noite | **scale functions** atualizadas para não re-escalar NetValue | `cboe_server_v2.py` |
+| 23/Jul | **entry[1]/entry[2] swap** — alinhado com API real (entry[1]=net_gex_vol, entry[2]=net_gex_oi) | `cboe_server_v2.py` |
+| 23/Jul | Atualizadas lambdas `major_pos_vol`/`_oi`, `_scale_chain_strikes_nq`, `build_chain_levels` | `cboe_server_v2.py` |
+| 23/Jul | **validar_numerico.py** corrigido para novo formato chain_strikes | `validar_numerico.py` |
+| 23/Jul | **test_parse.py** corrigido para novo formato chain_strikes | `test_parse.py` |
+| 23/Jul | **NQ spot cache** — `_nq_spot_cache` com validade 120s, fallback evita ratio fixo defasado | `cboe_server_v2.py` |
+| 23/Jul | **net_gex_vol ≠ net_gex_oi** — classic/state majors agora usam `net_gex_vol` (vol) e `net_gex` (OI) separadamente | `cboe_server_v2.py` |
+| 23/Jul | **greeks_strikes 7 elementos** — adicionado `extra=0` na posição [5] | `cboe_server_v2.py` |
+| 23/Jul | **major_* fallback volume zero** — detecta net_gex_vol=0 e usa OI como fallback | `cboe_server_v2.py` |
+| 23/Jul | **Removido `.clip(min=0)`** — cleanup, sem impacto (put_gex sempre ≥0) | `cboe_server_v2.py` |
+| 23/Jul | **df_0dte fix** — referência indefinida corrigida (impedia ciclo completo) | `cboe_server_v2.py` |
+| 23/Jul | **NDX real chain_strikes REVERTIDO** — QQQ scaling mantido como padrão | `cboe_server_v2.py` |
+| 23/Jul | **state_majors net_gex_vol** — corrigido para usar volume-based | `cboe_server_v2.py` |
+
+### 6.2 Strikes_json Encoding (PARSEFLATJSON FIX)
+
+**Problema**: O `ParseFlatJson` do NT (linhas 993-1082) é um parser JSON caseiro que:
+- Lê strings quoted: `"key": "value"` → OK
+- Lê valores simples: `"key": 123.45` → OK
+- **FALHA** com arrays aninhados: `"key": [[...], [...]]` → para no primeiro `,` interno
+
+**Solução**: No `update_dataset()`, converter `strikes_json` de `list` Python para `json.dumps(list)` string ANTES de armazenar no dataset. A resposta HTTP tem `"strikes_json": "[[...]]"` (string quoted) em vez de `"strikes_json": [[...]]` (array raw).
+
+### 6.3 NetValue Normalization
+
+**Problema**: `barLen = |NetValue| * 0.01 * L1Width`. API original enviava NetValue em escala de pixels (~0-200). Nosso `call_gex` = gamma × OI × spot × 0.01 produzia valores de até 10M → barras de 10M pixels.
+
+**Solução**: Normalizar `inner[0]` para [-200, 200] em `build_chain_strikes()` e `build_greeks_strikes()`. A normalização preserva a proporção relativa entre strikes.
+
+**NÃO escalar NetValue no NQ** (`_scale_chain_strikes_nq` e `_scale_greeks_strikes_nq`): inner[0]/entry[3] já está em pixels, multiplicar por ratio (41.155) quebraria a escala.
+
+### 6.4 Greeks_strikes Format Fix
+
+**Problema**: Nosso formato `[strike, call_val, put_val, net_val]` (4 elementos, sem inner array) falhava no `ParseGreekStrikeEntry` que espera `[strike, val1, val2, netValue, [d1,d2,d3], extra, None]`.
+
+**Solução**: Mudar para `[strike, call_val, put_val, net_val, [0, 0, 0], None]` (7 elementos com inner array dummy).
+
+---
+
+## 7. NQ Scaling
+
+```
+ratio = RATIO_NDX_QQQ_FALLBACK = 41.155
+Strikes:     × ratio
+GEX values:  × ratio       (GEX_RATIO = ratio)
+DEX values:  × 0.2 × ratio (DEX_RATIO = 0.2 * ratio)
+NetValue:    NÃO escalar   (já normalizado para pixels [-200,200])
+```
+
+---
+
+## 8. Arquivos de Referência
+
+| Arquivo | Conteúdo |
+|---------|----------|
+| `D:\SPECT\RTI-Local\novo-servidor\cboe_server_v2.py` | Servidor (código atual) |
+| `D:\SPECT\GBX-ORIGIN-V3\proxy_dumps\captures\` | 8108 captures da API original (Jul 2026) |
+| `D:\SPECT\GBX-ORIGIN-V3\proxy_dumps\captura_comparada\` | Capturas comparativas organizadas por data |
+| `D:\SPECT\GBX-ORIGIN-V3\Site gexbot.txt` | Documentação oficial do site |
+| `C:\Users\spect\Documents\NinjaTrader 8\bin\Custom\Indicators\RetailTraderPointV3_Local.cs` | Indicador NT (103KB) |
+| `C:\Users\spect\Documents\NinjaTrader 8\bin\Custom\Indicators\RT_GammaLevels_Local.cs` | Indicador NT simplificado (40KB) |
+| `C:\Users\spect\Documents\NinjaTrader 8\bin\Custom\Indicators\StrikeLevelData.cs` | Record class do NT |
+| `C:\Users\spect\Documents\NinjaTrader 8\bin\Custom\Indicators\GammaLevelRecordV3_Local.cs` | Record class do NT |
+| `C:\Users\spect\Documents\NinjaTrader 8\bin\Custom\Indicators\OptionsSentimentRecordLocal.cs` | Record class do NT |
+| `D:\SPECT\RTI-Local\Projeto new server\SPEC (4).md` | SPEC do projeto |
+
+## 9. Sessões Relacionadas
+
+- [[cboe-server-v2]] — Projeto resumo
+- [[sessao-20jul2026-analise-gexbot]] — Análise fórmulas GexBot + antrack01 fork
+- [[sessao-22jul2026-noite]] — Fixes ladder (strikes_json string, normalize NetValue, greeks format)
+- [[sessao-22jul2026-tarde]] — Fixes formato (int/float, major_*, greeks_majors)
+- [[sessao-22jul2026-resume]] — NDX real, calibração zgr, vanna dealer perspective

@@ -1,0 +1,15 @@
+O que foi salvo:
+
+  Arquivos de memória do projeto:
+
+  ┌────────────────────────────────────┬───────────────────────────────────────────┐  │              Arquivo               │                 Conteúdo                  │
+  ├────────────────────────────────────┼───────────────────────────────────────────┤  │                                    │ ✅ Atualizado — novas fórmulas,           │
+  │ projeto-novo-servidor.md           │ diagnóstico de discrepâncias, ações       │
+  │                                    │ priorizadas                               │
+  ├────────────────────────────────────┼───────────────────────────────────────────┤
+  │ sessao-20jul2026-analise-gexbot.md │ ✅ Criado — descobertas do site GexBot +  │
+  │                                    │ fork antrack01                            │
+  ├────────────────────────────────────┼───────────────────────────────────────────┤
+  │ MEMORY.md                          │ ✅ Atualizado — ponteiro para o novo      │
+  │                                    │ arquivo                                   │
+  └────────────────────────────────────┴────────────────

@@ -1,0 +1,18 @@
+# MAPA — memory
+
+> Lido ao iniciar sessão. Memória persistente.
+
+## O que tem aqui
+- context/: Decisões e pendências.
+- projects/: Projetos e metas.
+- sessions/: Histórico de chats (YYYY-MM-DD.md).
+
+## Quando consultar
+Ao iniciar o OpenClaude.
+
+## Regras
+- sessions/: nunca apagar.
+- context/: organizar por mês.
+
+## Última atualização
+2026-04-24

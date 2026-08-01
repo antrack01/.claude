@@ -1,0 +1,694 @@
+
+======================================================================
+gexbot-orig_chain_strikes.csv  (kind=chain)
+======================================================================
+total linhas (excl header): 136
+n colunas: 31
+
+-- contagem por (chain_type, period) --
+  'classic'    | 'full'   | 35
+  'classic'    | 'zero'   | 28
+  'state'      | 'full'   | 36
+  'state'      | 'zero'   | 37
+
+-- distintos de ticker --
+  'NQ_NDX'             | 136
+
+-- distintos de instrument --
+  'unknown'            | 136
+
+-- distintos de payload_status --
+  'ok'                 | 136
+
+-- distintos de api_status_ok --
+  'True'               | 136
+
+  'api_timestamp' preenchidos: 0/136
+
+  'request_hwid' preenchidos: 0/136
+
+  'request_ticker' preenchidos: 0/136
+
+  'api_url' preenchidos: 0/136
+
+  'request_action' preenchidos: 0/136
+
+  'request_license' preenchidos: 0/136
+
+  'request_days' preenchidos: 0/136
+
+  'request_tables' preenchidos: 0/136
+
+-- span temporal --
+  min datetime: 2026-07-23 13:38:17
+  max datetime: 2026-07-24 19:59:47
+
+-- source_file distintos (7) --
+  2026-07-23_orig_104215.json              | 31
+  2026-07-23_orig_135241.json              | 17
+  2026-07-23_orig_165949.json              | 16
+  2026-07-24_orig_112346.json              | 24
+  2026-07-24_orig_112656.json              | 16
+  2026-07-24_orig_133502.json              | 16
+  2026-07-24_orig_165958.json              | 16
+
+-- contiguidade (gap<=60s = mesmo run) --
+  timestamps unicos: 136
+  gap min/max/mediano (s): 1/66012/10
+  maior run contiguo: 31 leituras, span 231s (3.9 min)
+
+======================================================================
+gexbot-indicator_chain_strikes.csv  (kind=chain)
+======================================================================
+total linhas (excl header): 906
+n colunas: 34
+
+-- contagem por (chain_type, period) --
+  'classic'    | 'full'   | 37
+  'classic'    | 'zero'   | 297
+  'state'      | 'full'   | 62
+  'state'      | 'zero'   | 510
+
+-- distintos de ticker --
+  'QQQ'                | 470
+  'NQ_NDX'             | 436
+
+-- distintos de instrument --
+  'QQQ'                | 470
+  'NQ_NDX'             | 436
+
+-- distintos de payload_status --
+  'ok'                 | 906
+
+-- distintos de api_status_ok --
+  'True'               | 906
+
+  'api_timestamp' preenchidos: 906/906
+
+  'request_hwid' preenchidos: 906/906
+
+  'request_ticker' preenchidos: 906/906
+
+  'api_url' preenchidos: 906/906
+
+  'request_action' preenchidos: 906/906
+
+  'request_license' preenchidos: 906/906
+
+  'request_days' preenchidos: 0/906
+
+  'request_tables' preenchidos: 906/906
+
+-- span temporal --
+  min datetime: 2026-07-13 16:46:15
+  max datetime: 2026-07-15 20:00:00
+
+-- source_file distintos (583) --
+  2026-07-14_indicator_api_action_poll_hwid_5726A462E46742B7_license_key_1784048715316_899ddfd0.json | 1
+  2026-07-15_indicator_api_action_poll_hwid_5726A462E46742B7_license_key_1784135465419_cbef16ff.json | 1
+  2026-07-15_indicator_api_action_poll_hwid_5726A462E46742B7_license_key_1784140771994_68a98673.json | 2
+  indicator_api_action_poll_hwid_5726A462E46742B7_license_key_1783961179915_c6fb30f0.json | 1
+  indicator_api_action_poll_hwid_5726A462E46742B7_license_key_1783961182389_ce5f6e09.json | 1
+  indicator_api_action_poll_hwid_5726A462E46742B7_license_key_1783961189789_438dcbbf.json | 1
+  indicator_api_action_poll_hwid_5726A462E46742B7_license_key_1783961192409_8bda150c.json | 1
+  indicator_api_action_poll_hwid_5726A462E46742B7_license_key_1783961199432_02622da0.json | 1
+  indicator_api_action_poll_hwid_5726A462E46742B7_license_key_1783961202744_252f3e01.json | 2
+  indicator_api_action_poll_hwid_5726A462E46742B7_license_key_1783961204793_561339b3.json | 1
+  indicator_api_action_poll_hwid_5726A462E46742B7_license_key_1784142164474_3a61bc56.json | 2
+  indicator_api_action_poll_hwid_5726A462E46742B7_license_key_1784142173377_f89f07b0.json | 2
+  indicator_api_action_poll_hwid_5726A462E46742B7_license_key_1784142184776_3e676c74.json | 2
+  indicator_api_action_poll_hwid_5726A462E46742B7_license_key_1784142188170_2e6ffe9a.json | 1
+  indicator_api_action_poll_hwid_5726A462E46742B7_license_key_1784142198346_47be966b.json | 2
+  indicator_api_action_poll_hwid_5726A462E46742B7_license_key_1784142199253_e09869f2.json | 1
+  indicator_api_action_poll_hwid_5726A462E46742B7_license_key_1784142208397_ed9c30dd.json | 2
+  indicator_api_action_poll_hwid_5726A462E46742B7_license_key_1784142210419_9de13aa7.json | 2
+  indicator_api_action_poll_hwid_5726A462E46742B7_license_key_1784142218582_f759baed.json | 2
+  indicator_api_action_poll_hwid_5726A462E46742B7_license_key_1784142219617_6f495dc4.json | 1
+  indicator_api_action_poll_hwid_5726A462E46742B7_license_key_1784142229746_0e7692c5.json | 1
+  indicator_api_action_poll_hwid_5726A462E46742B7_license_key_1784142233247_11af554d.json | 2
+  indicator_api_action_poll_hwid_5726A462E46742B7_license_key_1784142239713_36df056f.json | 2
+  indicator_api_action_poll_hwid_5726A462E46742B7_license_key_1784142243293_02d8158a.json | 1
+  indicator_api_action_poll_hwid_5726A462E46742B7_license_key_1784142249432_581f4ff8.json | 1
+  indicator_api_action_poll_hwid_5726A462E46742B7_license_key_1784142253460_75a14ce2.json | 1
+  indicator_api_action_poll_hwid_5726A462E46742B7_license_key_1784142263493_40ba7212.json | 2
+  indicator_api_action_poll_hwid_5726A462E46742B7_license_key_1784142264565_671d5f7a.json | 2
+  indicator_api_action_poll_hwid_5726A462E46742B7_license_key_1784142273476_7faef889.json | 1
+  indicator_api_action_poll_hwid_5726A462E46742B7_license_key_1784142274736_db5bad98.json | 2
+  indicator_api_action_poll_hwid_5726A462E46742B7_license_key_1784142283206_abcca8bb.json | 2
+  indicator_api_action_poll_hwid_5726A462E46742B7_license_key_1784142284430_374d2624.json | 1
+  indicator_api_action_poll_hwid_5726A462E46742B7_license_key_1784142294675_26eed701.json | 1
+  indicator_api_action_poll_hwid_5726A462E46742B7_license_key_1784142298348_69ab19f0.json | 1
+  indicator_api_action_poll_hwid_5726A462E46742B7_license_key_1784142304468_9c75c068.json | 2
+  indicator_api_action_poll_hwid_5726A462E46742B7_license_key_1784142308595_0ef38dd9.json | 2
+  indicator_api_action_poll_hwid_5726A462E46742B7_license_key_1784142318769_a53bd9bd.json | 2
+  indicator_api_action_poll_hwid_5726A462E46742B7_license_key_1784142319477_2a2455a0.json | 1
+  indicator_api_action_poll_hwid_5726A462E46742B7_license_key_1784142328392_10a6c1ad.json | 2
+  indicator_api_action_poll_hwid_5726A462E46742B7_license_key_1784142329852_bb93b30b.json | 2
+  indicator_api_action_poll_hwid_5726A462E46742B7_license_key_1784142340269_59a72ddc.json | 2
+  indicator_api_action_poll_hwid_5726A462E46742B7_license_key_1784142343715_2c1b8e7f.json | 2
+  indicator_api_action_poll_hwid_5726A462E46742B7_license_key_1784142354770_149b403d.json | 2
+  indicator_api_action_poll_hwid_5726A462E46742B7_license_key_1784142363555_83cefec1.json | 2
+  indicator_api_action_poll_hwid_5726A462E46742B7_license_key_1784142364670_c80099e6.json | 2
+  indicator_api_action_poll_hwid_5726A462E46742B7_license_key_1784142373685_cc00d3e2.json | 2
+  indicator_api_action_poll_hwid_5726A462E46742B7_license_key_1784142374466_7070eefa.json | 1
+  indicator_api_action_poll_hwid_5726A462E46742B7_license_key_1784142384470_4129b798.json | 1
+  indicator_api_action_poll_hwid_5726A462E46742B7_license_key_1784142394501_15b16cf5.json | 1
+  indicator_api_action_poll_hwid_5726A462E46742B7_license_key_1784142398620_bf78efca.json | 2
+  indicator_api_action_poll_hwid_5726A462E46742B7_license_key_1784142405456_fb3fdedd.json | 2
+  indicator_api_action_poll_hwid_5726A462E46742B7_license_key_1784142408747_d58d905e.json | 2
+  indicator_api_action_poll_hwid_5726A462E46742B7_license_key_1784142418463_2884081d.json | 1
+  indicator_api_action_poll_hwid_5726A462E46742B7_license_key_1784142419500_f0162350.json | 1
+  indicator_api_action_poll_hwid_5726A462E46742B7_license_key_1784142428835_1a725b42.json | 1
+  indicator_api_action_poll_hwid_5726A462E46742B7_license_key_1784142439051_0c564c20.json | 2
+  indicator_api_action_poll_hwid_5726A462E46742B7_license_key_1784142441190_a3b33677.json | 2
+  indicator_api_action_poll_hwid_5726A462E46742B7_license_key_1784142448753_44a6b8d6.json | 2
+  indicator_api_action_poll_hwid_5726A462E46742B7_license_key_1784142449966_cec863ac.json | 2
+  indicator_api_action_poll_hwid_5726A462E46742B7_license_key_1784142459909_ca13808f.json | 2
+  indicator_api_action_poll_hwid_5726A462E46742B7_license_key_1784142463515_2e0b2ac9.json | 1
+  indicator_api_action_poll_hwid_5726A462E46742B7_license_key_1784142473788_36a8434e.json | 2
+  indicator_api_action_poll_hwid_5726A462E46742B7_license_key_1784142474922_d30ba3c7.json | 1
+  indicator_api_action_poll_hwid_5726A462E46742B7_license_key_1784142483784_100ca58b.json | 2
+  indicator_api_action_poll_hwid_5726A462E46742B7_license_key_1784142484783_2f98d48d.json | 1
+  indicator_api_action_poll_hwid_5726A462E46742B7_license_key_1784142493588_0680eac9.json | 1
+  indicator_api_action_poll_hwid_5726A462E46742B7_license_key_1784142494755_ee4da40f.json | 1
+  indicator_api_action_poll_hwid_5726A462E46742B7_license_key_1784142504951_2b98977a.json | 2
+  indicator_api_action_poll_hwid_5726A462E46742B7_license_key_1784142508568_03d14d3b.json | 2
+  indicator_api_action_poll_hwid_5726A462E46742B7_license_key_1784142518606_2d509d05.json | 1
+  indicator_api_action_poll_hwid_5726A462E46742B7_license_key_1784142519637_d2ae9fd4.json | 1
+  indicator_api_action_poll_hwid_5726A462E46742B7_license_key_1784142528655_1accf27b.json | 1
+  indicator_api_action_poll_hwid_5726A462E46742B7_license_key_1784142529634_f49689d2.json | 1
+  indicator_api_action_poll_hwid_5726A462E46742B7_license_key_1784142538684_92baaef8.json | 2
+  indicator_api_action_poll_hwid_5726A462E46742B7_license_key_1784142539647_13c65234.json | 2
+  indicator_api_action_poll_hwid_5726A462E46742B7_license_key_1784142549664_c6db734e.json | 1
+  indicator_api_action_poll_hwid_5726A462E46742B7_license_key_1784142553625_55901365.json | 1
+  indicator_api_action_poll_hwid_5726A462E46742B7_license_key_1784142559808_36a0a50e.json | 2
+  indicator_api_action_poll_hwid_5726A462E46742B7_license_key_1784142563797_17c8a578.json | 2
+  indicator_api_action_poll_hwid_5726A462E46742B7_license_key_1784142573804_34f51ece.json | 2
+  indicator_api_action_poll_hwid_5726A462E46742B7_license_key_1784142584062_f6decd81.json | 2
+  indicator_api_action_poll_hwid_5726A462E46742B7_license_key_1784142584984_7c5f1d29.json | 2
+  indicator_api_action_poll_hwid_5726A462E46742B7_license_key_1784142593887_c760deff.json | 1
+  indicator_api_action_poll_hwid_5726A462E46742B7_license_key_1784142594847_6afa381b.json | 1
+  indicator_api_action_poll_hwid_5726A462E46742B7_license_key_1784142608971_40cc0bca.json | 2
+  indicator_api_action_poll_hwid_5726A462E46742B7_license_key_1784142618955_ffe134b7.json | 1
+  indicator_api_action_poll_hwid_5726A462E46742B7_license_key_1784142620035_965ac6d7.json | 1
+  indicator_api_action_poll_hwid_5726A462E46742B7_license_key_1784142628952_e19bf7e6.json | 2
+  indicator_api_action_poll_hwid_5726A462E46742B7_license_key_1784142629985_6d0779d4.json | 2
+  indicator_api_action_poll_hwid_5726A462E46742B7_license_key_1784142639880_d599dd07.json | 1
+  indicator_api_action_poll_hwid_5726A462E46742B7_license_key_1784142643852_5927d0f2.json | 2
+  indicator_api_action_poll_hwid_5726A462E46742B7_license_key_1784142649615_8c06f480.json | 1
+  indicator_api_action_poll_hwid_5726A462E46742B7_license_key_1784142653734_bae66115.json | 1
+  indicator_api_action_poll_hwid_5726A462E46742B7_license_key_1784142664180_774e9780.json | 2
+  indicator_api_action_poll_hwid_5726A462E46742B7_license_key_1784142664950_783c1245.json | 2
+  indicator_api_action_poll_hwid_5726A462E46742B7_license_key_1784142673921_8fcd7e73.json | 3
+  indicator_api_action_poll_hwid_5726A462E46742B7_license_key_1784142674972_39da1b94.json | 1
+  indicator_api_action_poll_hwid_5726A462E46742B7_license_key_1784142695155_493cf785.json | 2
+  indicator_api_action_poll_hwid_5726A462E46742B7_license_key_1784142698950_ddcc4458.json | 1
+  indicator_api_action_poll_hwid_5726A462E46742B7_license_key_1784142709001_8918b6d3.json | 2
+  indicator_api_action_poll_hwid_5726A462E46742B7_license_key_1784142719014_9fc30777.json | 2
+  indicator_api_action_poll_hwid_5726A462E46742B7_license_key_1784142719990_78b62af3.json | 1
+  indicator_api_action_poll_hwid_5726A462E46742B7_license_key_1784142729042_151c85a2.json | 2
+  indicator_api_action_poll_hwid_5726A462E46742B7_license_key_1784142730012_bf7a956c.json | 2
+  indicator_api_action_poll_hwid_5726A462E46742B7_license_key_1784142739110_948f6e03.json | 2
+  indicator_api_action_poll_hwid_5726A462E46742B7_license_key_1784142748694_9ccd0993.json | 1
+  indicator_api_action_poll_hwid_5726A462E46742B7_license_key_1784142750194_47f9d7dd.json | 1
+  indicator_api_action_poll_hwid_5726A462E46742B7_license_key_1784142759906_4bfba02d.json | 2
+  indicator_api_action_poll_hwid_5726A462E46742B7_license_key_1784142764209_aa8a986f.json | 2
+  indicator_api_action_poll_hwid_5726A462E46742B7_license_key_1784142774042_408e2376.json | 2
+  indicator_api_action_poll_hwid_5726A462E46742B7_license_key_1784142774738_fc97a8f7.json | 1
+  indicator_api_action_poll_hwid_5726A462E46742B7_license_key_1784142784162_7552d3dd.json | 2
+  indicator_api_action_poll_hwid_5726A462E46742B7_license_key_1784142784977_f9b6362f.json | 2
+  indicator_api_action_poll_hwid_5726A462E46742B7_license_key_1784142793993_50c06150.json | 1
+  indicator_api_action_poll_hwid_5726A462E46742B7_license_key_1784142795203_8f25c429.json | 1
+  indicator_api_action_poll_hwid_5726A462E46742B7_license_key_1784142805259_4f2f8407.json | 2
+  indicator_api_action_poll_hwid_5726A462E46742B7_license_key_1784142808948_e381eea2.json | 1
+  indicator_api_action_poll_hwid_5726A462E46742B7_license_key_1784142819101_4969fbc7.json | 2
+  indicator_api_action_poll_hwid_5726A462E46742B7_license_key_1784142829055_213da4a5.json | 1
+  indicator_api_action_poll_hwid_5726A462E46742B7_license_key_1784142830111_22a2d8d2.json | 2
+  indicator_api_action_poll_hwid_5726A462E46742B7_license_key_1784142839064_39f69c95.json | 1
+  indicator_api_action_poll_hwid_5726A462E46742B7_license_key_1784142839974_bdeca57c.json | 2
+  indicator_api_action_poll_hwid_5726A462E46742B7_license_key_1784142850310_6c3c308d.json | 2
+  indicator_api_action_poll_hwid_5726A462E46742B7_license_key_1784142854319_3e6ac448.json | 2
+  indicator_api_action_poll_hwid_5726A462E46742B7_license_key_1784142860170_4052dc3f.json | 2
+  indicator_api_action_poll_hwid_5726A462E46742B7_license_key_1784142864190_969f83a2.json | 1
+  indicator_api_action_poll_hwid_5726A462E46742B7_license_key_1784142874233_7afef1cd.json | 1
+  indicator_api_action_poll_hwid_5726A462E46742B7_license_key_1784142875011_3067c692.json | 2
+  indicator_api_action_poll_hwid_5726A462E46742B7_license_key_1784142894222_a4a94ab5.json | 2
+  indicator_api_action_poll_hwid_5726A462E46742B7_license_key_1784142895207_907f2645.json | 2
+  indicator_api_action_poll_hwid_5726A462E46742B7_license_key_1784142905295_63a3bbbc.json | 2
+  indicator_api_action_poll_hwid_5726A462E46742B7_license_key_1784142909253_8fe6e967.json | 2
+  indicator_api_action_poll_hwid_5726A462E46742B7_license_key_1784142919127_77652522.json | 1
+  indicator_api_action_poll_hwid_5726A462E46742B7_license_key_1784142920059_33496e3e.json | 2
+  indicator_api_action_poll_hwid_5726A462E46742B7_license_key_1784142940583_586561a6.json | 2
+  indicator_api_action_poll_hwid_5726A462E46742B7_license_key_1784142944480_35dd3a19.json | 3
+  indicator_api_action_poll_hwid_5726A462E46742B7_license_key_1784142954144_562c522d.json | 1
+  indicator_api_action_poll_hwid_5726A462E46742B7_license_key_1784142955122_856c0255.json | 1
+  indicator_api_action_poll_hwid_5726A462E46742B7_license_key_1784142964358_5cc772fd.json | 2
+  indicator_api_action_poll_hwid_5726A462E46742B7_license_key_1784142965311_b20d1e95.json | 1
+  indicator_api_action_poll_hwid_5726A462E46742B7_license_key_1784142974361_dec00d2d.json | 2
+  indicator_api_action_poll_hwid_5726A462E46742B7_license_key_1784142975536_211951f9.json | 2
+  indicator_api_action_poll_hwid_5726A462E46742B7_license_key_1784142985494_644c83f5.json | 2
+  indicator_api_action_poll_hwid_5726A462E46742B7_license_key_1784142989190_f0c1d4fc.json | 1
+  indicator_api_action_poll_hwid_5726A462E46742B7_license_key_1784142999704_d56dab95.json | 1
+  indicator_api_action_poll_hwid_5726A462E46742B7_license_key_1784143000472_1d6f6cc3.json | 2
+  indicator_api_action_poll_hwid_5726A462E46742B7_license_key_1784143009558_a6c68155.json | 1
+  indicator_api_action_poll_hwid_5726A462E46742B7_license_key_1784143010341_9e97e741.json | 1
+  indicator_api_action_poll_hwid_5726A462E46742B7_license_key_1784143019599_63bb0d1f.json | 2
+  indicator_api_action_poll_hwid_5726A462E46742B7_license_key_1784143020348_d5df36f1.json | 1
+  indicator_api_action_poll_hwid_5726A462E46742B7_license_key_1784143030357_1719f7ef.json | 1
+  indicator_api_action_poll_hwid_5726A462E46742B7_license_key_1784143040540_f7811258.json | 2
+  indicator_api_action_poll_hwid_5726A462E46742B7_license_key_1784143044547_fdede5e6.json | 1
+  indicator_api_action_poll_hwid_5726A462E46742B7_license_key_1784143054592_7145cc82.json | 2
+  indicator_api_action_poll_hwid_5726A462E46742B7_license_key_1784143064472_a5cd5103.json | 2
+  indicator_api_action_poll_hwid_5726A462E46742B7_license_key_1784143065554_03feb252.json | 2
+  indicator_api_action_poll_hwid_5726A462E46742B7_license_key_1784143074285_13ea5d9b.json | 2
+  indicator_api_action_poll_hwid_5726A462E46742B7_license_key_1784143075236_d3c1d2b9.json | 1
+  indicator_api_action_poll_hwid_5726A462E46742B7_license_key_1784143084140_b5232665.json | 1
+  indicator_api_action_poll_hwid_5726A462E46742B7_license_key_1784143085412_801c34d4.json | 2
+  indicator_api_action_poll_hwid_5726A462E46742B7_license_key_1784143095282_ff7cc8c8.json | 1
+  indicator_api_action_poll_hwid_5726A462E46742B7_license_key_1784143099611_0ecaf031.json | 3
+  indicator_api_action_poll_hwid_5726A462E46742B7_license_key_1784143109306_5de6412b.json | 1
+  indicator_api_action_poll_hwid_5726A462E46742B7_license_key_1784143110273_c35d7b19.json | 2
+  indicator_api_action_poll_hwid_5726A462E46742B7_license_key_1784143119884_66d2b5bd.json | 2
+  indicator_api_action_poll_hwid_5726A462E46742B7_license_key_1784143129601_fe10d643.json | 1
+  indicator_api_action_poll_hwid_5726A462E46742B7_license_key_1784143130807_d0ccaf6b.json | 2
+  indicator_api_action_poll_hwid_5726A462E46742B7_license_key_1784143139385_f4e80b62.json | 1
+  indicator_api_action_poll_hwid_5726A462E46742B7_license_key_1784143140506_b5cdda3e.json | 1
+  indicator_api_action_poll_hwid_5726A462E46742B7_license_key_1784143150477_4db34d29.json | 1
+  indicator_api_action_poll_hwid_5726A462E46742B7_license_key_1784143154684_82cec0ab.json | 2
+  indicator_api_action_poll_hwid_5726A462E46742B7_license_key_1784143160713_60b421ca.json | 2
+  indicator_api_action_poll_hwid_5726A462E46742B7_license_key_1784143164530_ecb2c9cd.json | 1
+  indicator_api_action_poll_hwid_5726A462E46742B7_license_key_1784143174555_47ad73d7.json | 2
+  indicator_api_action_poll_hwid_5726A462E46742B7_license_key_1784143175514_9b8e495d.json | 1
+  indicator_api_action_poll_hwid_5726A462E46742B7_license_key_1784143184575_75a23eee.json | 1
+  indicator_api_action_poll_hwid_5726A462E46742B7_license_key_1784143194607_46f342b9.json | 2
+  indicator_api_action_poll_hwid_5726A462E46742B7_license_key_1784143195724_d6ac2b69.json | 1
+  indicator_api_action_poll_hwid_5726A462E46742B7_license_key_1784143204524_cb03fb7f.json | 1
+  indicator_api_action_poll_hwid_5726A462E46742B7_license_key_1784143205774_73180e66.json | 2
+  indicator_api_action_poll_hwid_5726A462E46742B7_license_key_1784143219637_b884b7ba.json | 2
+  indicator_api_action_poll_hwid_5726A462E46742B7_license_key_1784143230745_038833f0.json | 2
+  indicator_api_action_poll_hwid_5726A462E46742B7_license_key_1784143239794_58bfac5b.json | 2
+  indicator_api_action_poll_hwid_5726A462E46742B7_license_key_1784143249542_c566859c.json | 1
+  indicator_api_action_poll_hwid_5726A462E46742B7_license_key_1784143250825_7c48d0d3.json | 2
+  indicator_api_action_poll_hwid_5726A462E46742B7_license_key_1784143260634_eaa1bc29.json | 2
+  indicator_api_action_poll_hwid_5726A462E46742B7_license_key_1784143264680_0ebcc792.json | 3
+  indicator_api_action_poll_hwid_5726A462E46742B7_license_key_1784143274550_528bc26f.json | 1
+  indicator_api_action_poll_hwid_5726A462E46742B7_license_key_1784143275639_38a95d5a.json | 2
+  indicator_api_action_poll_hwid_5726A462E46742B7_license_key_1784143284765_c73ed487.json | 2
+  indicator_api_action_poll_hwid_5726A462E46742B7_license_key_1784143285457_f47025bb.json | 1
+  indicator_api_action_poll_hwid_5726A462E46742B7_license_key_1784143294775_1435a4ee.json | 1
+  indicator_api_action_poll_hwid_5726A462E46742B7_license_key_1784143295817_02a8527b.json | 1
+  indicator_api_action_poll_hwid_5726A462E46742B7_license_key_1784143304813_97808fde.json | 2
+  indicator_api_action_poll_hwid_5726A462E46742B7_license_key_1784143305934_6c824530.json | 1
+  indicator_api_action_poll_hwid_5726A462E46742B7_license_key_1784143315948_a6098835.json | 1
+  indicator_api_action_poll_hwid_5726A462E46742B7_license_key_1784143319572_d641b6ad.json | 1
+  indicator_api_action_poll_hwid_5726A462E46742B7_license_key_1784143325733_fe574bcd.json | 2
+  indicator_api_action_poll_hwid_5726A462E46742B7_license_key_1784143329787_cae0e2db.json | 2
+  indicator_api_action_poll_hwid_5726A462E46742B7_license_key_1784143339772_7c811a71.json | 2
+  indicator_api_action_poll_hwid_5726A462E46742B7_license_key_1784143340765_4c2739cc.json | 1
+  indicator_api_action_poll_hwid_5726A462E46742B7_license_key_1784143349790_d2befacf.json | 2
+  indicator_api_action_poll_hwid_5726A462E46742B7_license_key_1784143359807_e2ee18ff.json | 3
+  indicator_api_action_poll_hwid_5726A462E46742B7_license_key_1784143360784_2d49fede.json | 2
+  indicator_api_action_poll_hwid_5726A462E46742B7_license_key_1784143369689_6e64d31a.json | 1
+  indicator_api_action_poll_hwid_5726A462E46742B7_license_key_1784143370649_dff80ace.json | 2
+  indicator_api_action_poll_hwid_5726A462E46742B7_license_key_1784143379767_1578f7c8.json | 2
+  indicator_api_action_poll_hwid_5726A462E46742B7_license_key_1784143391474_b11b75b7.json | 2
+  indicator_api_action_poll_hwid_5726A462E46742B7_license_key_1784143395157_8d02a3c2.json | 1
+  indicator_api_action_poll_hwid_5726A462E46742B7_license_key_1784143405178_c294a7ef.json | 1
+  indicator_api_action_poll_hwid_5726A462E46742B7_license_key_1784143406286_22ee1dd4.json | 1
+  indicator_api_action_poll_hwid_5726A462E46742B7_license_key_1784143415197_cd034bd6.json | 2
+  indicator_api_action_poll_hwid_5726A462E46742B7_license_key_1784143416669_3324f7ed.json | 2
+  indicator_api_action_poll_hwid_5726A462E46742B7_license_key_1784143426195_1e714eae.json | 2
+  indicator_api_action_poll_hwid_5726A462E46742B7_license_key_1784143435065_ce739bf4.json | 2
+  indicator_api_action_poll_hwid_5726A462E46742B7_license_key_1784143435875_373f08f3.json | 1
+  indicator_api_action_poll_hwid_5726A462E46742B7_license_key_1784143444773_2b509012.json | 1
+  indicator_api_action_poll_hwid_5726A462E46742B7_license_key_1784143446106_120be0d0.json | 2
+  indicator_api_action_poll_hwid_5726A462E46742B7_license_key_1784143455907_3c331381.json | 1
+  indicator_api_action_poll_hwid_5726A462E46742B7_license_key_1784143459765_6eb23b22.json | 1
+  indicator_api_action_poll_hwid_5726A462E46742B7_license_key_1784143466074_4d2c7f1d.json | 2
+  indicator_api_action_poll_hwid_5726A462E46742B7_license_key_1784143469795_49c13ea7.json | 1
+  indicator_api_action_poll_hwid_5726A462E46742B7_license_key_1784143475600_a4be1310.json | 1
+  indicator_api_action_poll_hwid_5726A462E46742B7_license_key_1784143479969_f08cbf7c.json | 1
+  indicator_api_action_poll_hwid_5726A462E46742B7_license_key_1784143489974_0476f112.json | 1
+  indicator_api_action_poll_hwid_5726A462E46742B7_license_key_1784143490923_96a42719.json | 2
+  indicator_api_action_poll_hwid_5726A462E46742B7_license_key_1784143500000_ee7f7c0e.json | 1
+  indicator_api_action_poll_hwid_5726A462E46742B7_license_key_1784143500954_d5ea9f18.json | 1
+  indicator_api_action_poll_hwid_5726A462E46742B7_license_key_1784143510068_105d7b96.json | 1
+  indicator_api_action_poll_hwid_5726A462E46742B7_license_key_1784143510968_44d3db06.json | 2
+  indicator_api_action_poll_hwid_5726A462E46742B7_license_key_1784143520866_3be03f5c.json | 2
+  indicator_api_action_poll_hwid_5726A462E46742B7_license_key_1784143521470_e850ae97.json | 1
+  indicator_api_action_poll_hwid_5726A462E46742B7_license_key_1784143530380_b61a572c.json | 1
+  indicator_api_action_poll_hwid_5726A462E46742B7_license_key_1784143531485_1fd3355b.json | 2
+  indicator_api_action_poll_hwid_5726A462E46742B7_license_key_1784143541372_90f57369.json | 2
+  indicator_api_action_poll_hwid_5726A462E46742B7_license_key_1784143545240_235e2247.json | 2
+  indicator_api_action_poll_hwid_5726A462E46742B7_license_key_1784143555070_7bd42a76.json | 1
+  indicator_api_action_poll_hwid_5726A462E46742B7_license_key_1784143555924_54de3c6f.json | 1
+  indicator_api_action_poll_hwid_5726A462E46742B7_license_key_1784143564901_bfd96d4e.json | 1
+  indicator_api_action_poll_hwid_5726A462E46742B7_license_key_1784143566707_1feada2c.json | 2
+  indicator_api_action_poll_hwid_5726A462E46742B7_license_key_1784143575087_09d18c9d.json | 1
+  indicator_api_action_poll_hwid_5726A462E46742B7_license_key_1784143585437_a248085b.json | 1
+  indicator_api_action_poll_hwid_5726A462E46742B7_license_key_1784143586372_4854caa9.json | 2
+  indicator_api_action_poll_hwid_5726A462E46742B7_license_key_1784143595268_150cfb29.json | 1
+  indicator_api_action_poll_hwid_5726A462E46742B7_license_key_1784143596243_0f7c563c.json | 2
+  indicator_api_action_poll_hwid_5726A462E46742B7_license_key_1784143605529_4597856b.json | 2
+  indicator_api_action_poll_hwid_5726A462E46742B7_license_key_1784143615362_d9a4a704.json | 2
+  indicator_api_action_poll_hwid_5726A462E46742B7_license_key_1784143617088_0ee782ba.json | 2
+  indicator_api_action_poll_hwid_5726A462E46742B7_license_key_1784143626765_97f2dddd.json | 2
+  indicator_api_action_poll_hwid_5726A462E46742B7_license_key_1784143630318_c9c71f6e.json | 1
+  indicator_api_action_poll_hwid_5726A462E46742B7_license_key_1784143640314_dafad957.json | 2
+  indicator_api_action_poll_hwid_5726A462E46742B7_license_key_1784143640989_7a467d27.json | 1
+  indicator_api_action_poll_hwid_5726A462E46742B7_license_key_1784143650289_c2caff38.json | 1
+  indicator_api_action_poll_hwid_5726A462E46742B7_license_key_1784143651358_bbced7b5.json | 2
+  indicator_api_action_poll_hwid_5726A462E46742B7_license_key_1784143660207_2fcea930.json | 1
+  indicator_api_action_poll_hwid_5726A462E46742B7_license_key_1784143661219_0dcb8d8e.json | 1
+  indicator_api_action_poll_hwid_5726A462E46742B7_license_key_1784143670115_bd18af4c.json | 1
+  indicator_api_action_poll_hwid_5726A462E46742B7_license_key_1784143681392_940a5c49.json | 1
+  indicator_api_action_poll_hwid_5726A462E46742B7_license_key_1784143685199_b75d7b07.json | 1
+  indicator_api_action_poll_hwid_5726A462E46742B7_license_key_1784143691383_56694212.json | 2
+  indicator_api_action_poll_hwid_5726A462E46742B7_license_key_1784143695074_13518956.json | 1
+  indicator_api_action_poll_hwid_5726A462E46742B7_license_key_1784143705436_90ffc818.json | 2
+  indicator_api_action_poll_hwid_5726A462E46742B7_license_key_1784143705912_89bc56ed.json | 1
+  indicator_api_action_poll_hwid_5726A462E46742B7_license_key_1784143715314_97fa0d93.json | 2
+  indicator_api_action_poll_hwid_5726A462E46742B7_license_key_1784143716593_c2ada080.json | 2
+  indicator_api_action_poll_hwid_5726A462E46742B7_license_key_1784143726572_7d2f20bc.json | 1
+  indicator_api_action_poll_hwid_5726A462E46742B7_license_key_1784143730266_44abd92d.json | 2
+  indicator_api_action_poll_hwid_5726A462E46742B7_license_key_1784143740117_b1e33c90.json | 1
+  indicator_api_action_poll_hwid_5726A462E46742B7_license_key_1784143741410_634c940d.json | 2
+  indicator_api_action_poll_hwid_5726A462E46742B7_license_key_1784143750307_03545dc3.json | 2
+  indicator_api_action_poll_hwid_5726A462E46742B7_license_key_1784143761451_a225356e.json | 2
+  indicator_api_action_poll_hwid_5726A462E46742B7_license_key_1784143771163_82ba3c9a.json | 1
+  indicator_api_action_poll_hwid_5726A462E46742B7_license_key_1784143775325_2bfb1ec1.json | 2
+  indicator_api_action_poll_hwid_5726A462E46742B7_license_key_1784143785231_3c42cfe6.json | 1
+  indicator_api_action_poll_hwid_5726A462E46742B7_license_key_1784143786167_41e80ad0.json | 2
+  indicator_api_action_poll_hwid_5726A462E46742B7_license_key_1784143795434_bef941de.json | 2
+  indicator_api_action_poll_hwid_5726A462E46742B7_license_key_1784143796027_f0c2de9a.json | 1
+  indicator_api_action_poll_hwid_5726A462E46742B7_license_key_1784143806542_292b66ed.json | 2
+  indicator_api_action_poll_hwid_5726A462E46742B7_license_key_1784143810379_8e0bf523.json | 1
+  indicator_api_action_poll_hwid_5726A462E46742B7_license_key_1784143820860_d5bac676.json | 1
+  indicator_api_action_poll_hwid_5726A462E46742B7_license_key_1784143821520_90bc92a9.json | 2
+  indicator_api_action_poll_hwid_5726A462E46742B7_license_key_1784143830731_55ad9825.json | 2
+  indicator_api_action_poll_hwid_5726A462E46742B7_license_key_1784143831526_c9b24b12.json | 2
+  indicator_api_action_poll_hwid_5726A462E46742B7_license_key_1784143841442_242b98d4.json | 2
+  indicator_api_action_poll_hwid_5726A462E46742B7_license_key_1784143845566_46d15dcb.json | 2
+  indicator_api_action_poll_hwid_5726A462E46742B7_license_key_1784143855322_a9a46322.json | 1
+  indicator_api_action_poll_hwid_5726A462E46742B7_license_key_1784143856258_3f512f68.json | 1
+  indicator_api_action_poll_hwid_5726A462E46742B7_license_key_1784143865517_e9e58736.json | 1
+  indicator_api_action_poll_hwid_5726A462E46742B7_license_key_1784143866269_be3de6a6.json | 1
+  indicator_api_action_poll_hwid_5726A462E46742B7_license_key_1784143875589_8a88105b.json | 2
+  indicator_api_action_poll_hwid_5726A462E46742B7_license_key_1784143886297_04562081.json | 1
+  indicator_api_action_poll_hwid_5726A462E46742B7_license_key_1784143890704_60bbee70.json | 2
+  indicator_api_action_poll_hwid_5726A462E46742B7_license_key_1784143900510_26ef760f.json | 2
+  indicator_api_action_poll_hwid_5726A462E46742B7_license_key_1784143901520_dccdc3de.json | 2
+  indicator_api_action_poll_hwid_5726A462E46742B7_license_key_1784143910507_893cb636.json | 1
+  indicator_api_action_poll_hwid_5726A462E46742B7_license_key_1784143911313_604a56c7.json | 1
+  indicator_api_action_poll_hwid_5726A462E46742B7_license_key_1784143921483_d156c140.json | 2
+  indicator_api_action_poll_hwid_5726A462E46742B7_license_key_1784143925436_89b19c00.json | 1
+  indicator_api_action_poll_hwid_5726A462E46742B7_license_key_1784143935623_d8836a07.json | 2
+  indicator_api_action_poll_hwid_5726A462E46742B7_license_key_1784143946061_6a65db4a.json | 2
+  indicator_api_action_poll_hwid_5726A462E46742B7_license_key_1784143946663_93567cfc.json | 2
+  indicator_api_action_poll_hwid_5726A462E46742B7_license_key_1784143955824_4771069d.json | 2
+  indicator_api_action_poll_hwid_5726A462E46742B7_license_key_1784143956504_88d9fab0.json | 1
+  indicator_api_action_poll_hwid_5726A462E46742B7_license_key_1784143965912_3b3c0519.json | 2
+  indicator_api_action_poll_hwid_5726A462E46742B7_license_key_1784143966575_b79b870b.json | 1
+  indicator_api_action_poll_hwid_5726A462E46742B7_license_key_1784143976718_be0295cc.json | 2
+  indicator_api_action_poll_hwid_5726A462E46742B7_license_key_1784143980570_aa9af95e.json | 1
+  indicator_api_action_poll_hwid_5726A462E46742B7_license_key_1784143986415_4e241da7.json | 1
+  indicator_api_action_poll_hwid_5726A462E46742B7_license_key_1784143990746_2edc1b06.json | 3
+  indicator_api_action_poll_hwid_5726A462E46742B7_license_key_1784144000579_6f170fd7.json | 2
+  indicator_api_action_poll_hwid_5726A462E46742B7_license_key_1784144001866_fe32dff7.json | 2
+  indicator_api_action_poll_hwid_5726A462E46742B7_license_key_1784144010521_809f58aa.json | 1
+  indicator_api_action_poll_hwid_5726A462E46742B7_license_key_1784144011555_055dbf3b.json | 1
+  indicator_api_action_poll_hwid_5726A462E46742B7_license_key_1784144020927_dc2eda7d.json | 1
+  indicator_api_action_poll_hwid_5726A462E46742B7_license_key_1784144021778_35df47de.json | 2
+  indicator_api_action_poll_hwid_5726A462E46742B7_license_key_1784144031099_5c8d630f.json | 2
+  indicator_api_action_poll_hwid_5726A462E46742B7_license_key_1784144031585_1fc157c3.json | 2
+  indicator_api_action_poll_hwid_5726A462E46742B7_license_key_1784144041449_ae4ddc78.json | 1
+  indicator_api_action_poll_hwid_5726A462E46742B7_license_key_1784144045518_2a344527.json | 1
+  indicator_api_action_poll_hwid_5726A462E46742B7_license_key_1784144051493_812019ed.json | 1
+  indicator_api_action_poll_hwid_5726A462E46742B7_license_key_1784144055803_e8c23372.json | 2
+  indicator_api_action_poll_hwid_5726A462E46742B7_license_key_1784144065652_4c429596.json | 1
+  indicator_api_action_poll_hwid_5726A462E46742B7_license_key_1784144066815_2bb2c367.json | 1
+  indicator_api_action_poll_hwid_5726A462E46742B7_license_key_1784144075789_3cec8472.json | 2
+  indicator_api_action_poll_hwid_5726A462E46742B7_license_key_1784144076823_aa5647bf.json | 2
+  indicator_api_action_poll_hwid_5726A462E46742B7_license_key_1784144085619_7619043f.json | 1
+  indicator_api_action_poll_hwid_5726A462E46742B7_license_key_1784144086857_c1ea90a1.json | 2
+  indicator_api_action_poll_hwid_5726A462E46742B7_license_key_1784144095629_2f357c73.json | 1
+  indicator_api_action_poll_hwid_5726A462E46742B7_license_key_1784144096695_b9c69054.json | 2
+  indicator_api_action_poll_hwid_5726A462E46742B7_license_key_1784144107199_3ce8390b.json | 1
+  indicator_api_action_poll_hwid_5726A462E46742B7_license_key_1784144111240_f55495e2.json | 2
+  indicator_api_action_poll_hwid_5726A462E46742B7_license_key_1784144120754_18087c9d.json | 1
+  indicator_api_action_poll_hwid_5726A462E46742B7_license_key_1784144122225_3421d367.json | 1
+  indicator_api_action_poll_hwid_5726A462E46742B7_license_key_1784144130930_dfe8f2a8.json | 2
+  indicator_api_action_poll_hwid_5726A462E46742B7_license_key_1784144131906_198e843c.json | 1
+  indicator_api_action_poll_hwid_5726A462E46742B7_license_key_1784144140744_9262122b.json | 1
+  indicator_api_action_poll_hwid_5726A462E46742B7_license_key_1784144141917_6dc17ff7.json | 1
+  indicator_api_action_poll_hwid_5726A462E46742B7_license_key_1784144150753_76af64e7.json | 1
+  indicator_api_action_poll_hwid_5726A462E46742B7_license_key_1784144151928_001bfbae.json | 2
+  indicator_api_action_poll_hwid_5726A462E46742B7_license_key_1784144162116_0a6cc716.json | 2
+  indicator_api_action_poll_hwid_5726A462E46742B7_license_key_1784144165913_d8d6f2e2.json | 2
+  indicator_api_action_poll_hwid_5726A462E46742B7_license_key_1784144175744_e71e3819.json | 1
+  indicator_api_action_poll_hwid_5726A462E46742B7_license_key_1784144185944_68dcb902.json | 2
+  indicator_api_action_poll_hwid_5726A462E46742B7_license_key_1784144187119_760206fe.json | 2
+  indicator_api_action_poll_hwid_5726A462E46742B7_license_key_1784144195969_5dbda0b9.json | 1
+  indicator_api_action_poll_hwid_5726A462E46742B7_license_key_1784144197152_68056c94.json | 2
+  indicator_api_action_poll_hwid_5726A462E46742B7_license_key_1784144206126_f7b83518.json | 2
+  indicator_api_action_poll_hwid_5726A462E46742B7_license_key_1784144215649_2006728d.json | 1
+  indicator_api_action_poll_hwid_5726A462E46742B7_license_key_1784144217152_e6aa377d.json | 1
+  indicator_api_action_poll_hwid_5726A462E46742B7_license_key_1784144225523_d2c43a88.json | 1
+  indicator_api_action_poll_hwid_5726A462E46742B7_license_key_1784144227185_e730caff.json | 2
+  indicator_api_action_poll_hwid_5726A462E46742B7_license_key_1784144240842_8ab3e3b8.json | 2
+  indicator_api_action_poll_hwid_5726A462E46742B7_license_key_1784144246707_83294848.json | 1
+  indicator_api_action_poll_hwid_5726A462E46742B7_license_key_1784144250848_5c874e81.json | 1
+  indicator_api_action_poll_hwid_5726A462E46742B7_license_key_1784144260895_45e695c5.json | 2
+  indicator_api_action_poll_hwid_5726A462E46742B7_license_key_1784144262049_29e3edd8.json | 2
+  indicator_api_action_poll_hwid_5726A462E46742B7_license_key_1784144270859_a7340468.json | 2
+  indicator_api_action_poll_hwid_5726A462E46742B7_license_key_1784144271730_60e130fb.json | 1
+  indicator_api_action_poll_hwid_5726A462E46742B7_license_key_1784144280720_4f0456b0.json | 2
+  indicator_api_action_poll_hwid_5726A462E46742B7_license_key_1784144281726_c80e3a3d.json | 1
+  indicator_api_action_poll_hwid_5726A462E46742B7_license_key_1784144290725_41def624.json | 1
+  indicator_api_action_poll_hwid_5726A462E46742B7_license_key_1784144291735_fe4ab7fe.json | 2
+  indicator_api_action_poll_hwid_5726A462E46742B7_license_key_1784144300602_da914508.json | 2
+  indicator_api_action_poll_hwid_5726A462E46742B7_license_key_1784144301754_eef09637.json | 1
+  indicator_api_action_poll_hwid_5726A462E46742B7_license_key_1784144311764_f8bede80.json | 2
+  indicator_api_action_poll_hwid_5726A462E46742B7_license_key_1784144315923_eb4f6fe8.json | 2
+  indicator_api_action_poll_hwid_5726A462E46742B7_license_key_1784144325770_47592e68.json | 1
+  indicator_api_action_poll_hwid_5726A462E46742B7_license_key_1784144326607_15db8a8f.json | 1
+  indicator_api_action_poll_hwid_5726A462E46742B7_license_key_1784144336267_267d9732.json | 2
+  indicator_api_action_poll_hwid_5726A462E46742B7_license_key_1784144336958_f73ae08f.json | 1
+  indicator_api_action_poll_hwid_5726A462E46742B7_license_key_1784144346607_2e704a7d.json | 2
+  indicator_api_action_poll_hwid_5726A462E46742B7_license_key_1784144346800_5b873ae0.json | 1
+  indicator_api_action_poll_hwid_5726A462E46742B7_license_key_1784144357156_47575130.json | 1
+  indicator_api_action_poll_hwid_5726A462E46742B7_license_key_1784144361130_f741e089.json | 1
+  indicator_api_action_poll_hwid_5726A462E46742B7_license_key_1784144367329_9f874134.json | 2
+  indicator_api_action_poll_hwid_5726A462E46742B7_license_key_1784144370810_907fd018.json | 1
+  indicator_api_action_poll_hwid_5726A462E46742B7_license_key_1784144380991_d2290324.json | 1
+  indicator_api_action_poll_hwid_5726A462E46742B7_license_key_1784144382197_58a24026.json | 2
+  indicator_api_action_poll_hwid_5726A462E46742B7_license_key_1784144391025_5385f0c5.json | 2
+  indicator_api_action_poll_hwid_5726A462E46742B7_license_key_1784144392045_dff7e1ba.json | 1
+  indicator_api_action_poll_hwid_5726A462E46742B7_license_key_1784144401041_2dd3c8ea.json | 3
+  indicator_api_action_poll_hwid_5726A462E46742B7_license_key_1784144403212_2588c983.json | 2
+  indicator_api_action_poll_hwid_5726A462E46742B7_license_key_1784144410913_9dd8f2f5.json | 1
+  indicator_api_action_poll_hwid_5726A462E46742B7_license_key_1784144412090_cfd8f11f.json | 2
+  indicator_api_action_poll_hwid_5726A462E46742B7_license_key_1784144420766_07af794e.json | 1
+  indicator_api_action_poll_hwid_5726A462E46742B7_license_key_1784144421946_2f65c234.json | 1
+  indicator_api_action_poll_hwid_5726A462E46742B7_license_key_1784144431951_725bb69e.json | 2
+  indicator_api_action_poll_hwid_5726A462E46742B7_license_key_1784144436077_eeb0b865.json | 2
+  indicator_api_action_poll_hwid_5726A462E46742B7_license_key_1784144446111_82e13242.json | 2
+  indicator_api_action_poll_hwid_5726A462E46742B7_license_key_1784144446951_0d544998.json | 1
+  indicator_api_action_poll_hwid_5726A462E46742B7_license_key_1784144455962_4f0550f2.json | 1
+  indicator_api_action_poll_hwid_5726A462E46742B7_license_key_1784144457438_8ddec9a6.json | 1
+  indicator_api_action_poll_hwid_5726A462E46742B7_license_key_1784144466299_5154ee58.json | 2
+  indicator_api_action_poll_hwid_5726A462E46742B7_license_key_1784144467284_23b5b7db.json | 1
+  indicator_api_action_poll_hwid_5726A462E46742B7_license_key_1784144477461_96c9054f.json | 2
+  indicator_api_action_poll_hwid_5726A462E46742B7_license_key_1784144491298_6e6ab3cc.json | 2
+  indicator_api_action_poll_hwid_5726A462E46742B7_license_key_1784144497310_70977fc6.json | 2
+  indicator_api_action_poll_hwid_5726A462E46742B7_license_key_1784144501461_019cb4c7.json | 1
+  indicator_api_action_poll_hwid_5726A462E46742B7_license_key_1784144511144_1a612882.json | 1
+  indicator_api_action_poll_hwid_5726A462E46742B7_license_key_1784144512209_31b35c3a.json | 2
+  indicator_api_action_poll_hwid_5726A462E46742B7_license_key_1784144521980_950acd1c.json | 2
+  indicator_api_action_poll_hwid_5726A462E46742B7_license_key_1784144522045_fe1d9295.json | 1
+  indicator_api_action_poll_hwid_5726A462E46742B7_license_key_1784144531985_34263847.json | 1
+  indicator_api_action_poll_hwid_5726A462E46742B7_license_key_1784144532200_cf3e2087.json | 2
+  indicator_api_action_poll_hwid_5726A462E46742B7_license_key_1784144542032_8e05afef.json | 2
+  indicator_api_action_poll_hwid_5726A462E46742B7_license_key_1784144542283_45f03fde.json | 1
+  indicator_api_action_poll_hwid_5726A462E46742B7_license_key_1784144551222_e8ba8280.json | 2
+  indicator_api_action_poll_hwid_5726A462E46742B7_license_key_1784144552789_3136a79e.json | 2
+  indicator_api_action_poll_hwid_5726A462E46742B7_license_key_1784144566072_8508a71a.json | 1
+  indicator_api_action_poll_hwid_5726A462E46742B7_license_key_1784144572656_3178cbbb.json | 2
+  indicator_api_action_poll_hwid_5726A462E46742B7_license_key_1784144577859_b3859716.json | 1
+  indicator_api_action_poll_hwid_5726A462E46742B7_license_key_1784144586602_9ee193a2.json | 2
+  indicator_api_action_poll_hwid_5726A462E46742B7_license_key_1784144587811_48e471ae.json | 2
+  indicator_api_action_poll_hwid_5726A462E46742B7_license_key_1784144596130_78352d23.json | 1
+  indicator_api_action_poll_hwid_5726A462E46742B7_license_key_1784144597345_8abfb87d.json | 1
+  indicator_api_action_poll_hwid_5726A462E46742B7_license_key_1784144606482_cee63dfb.json | 1
+  indicator_api_action_poll_hwid_5726A462E46742B7_license_key_1784144607673_ef99f474.json | 1
+  indicator_api_action_poll_hwid_5726A462E46742B7_license_key_1784144617151_ef02b6cc.json | 1
+  indicator_api_action_poll_hwid_5726A462E46742B7_license_key_1784144619333_d80690e3.json | 2
+  indicator_api_action_poll_hwid_5726A462E46742B7_license_key_1784144628319_66e0f717.json | 1
+  indicator_api_action_poll_hwid_5726A462E46742B7_license_key_1784144632669_7c8ba4cd.json | 2
+  indicator_api_action_poll_hwid_5726A462E46742B7_license_key_1784144637854_1c48e73d.json | 1
+  indicator_api_action_poll_hwid_5726A462E46742B7_license_key_1784144641721_a229cacd.json | 3
+  indicator_api_action_poll_hwid_5726A462E46742B7_license_key_1784144647501_8569aa9e.json | 1
+  indicator_api_action_poll_hwid_5726A462E46742B7_license_key_1784144651708_33fd28e8.json | 1
+  indicator_api_action_poll_hwid_5726A462E46742B7_license_key_1784144657698_d7c45ebb.json | 1
+  indicator_api_action_poll_hwid_5726A462E46742B7_license_key_1784144661769_1fd0dead.json | 1
+  indicator_api_action_poll_hwid_5726A462E46742B7_license_key_1784144671450_a36fa9ef.json | 1
+  indicator_api_action_poll_hwid_5726A462E46742B7_license_key_1784144673100_e677b505.json | 2
+  indicator_api_action_poll_hwid_5726A462E46742B7_license_key_1784144681733_eaf0333b.json | 1
+  indicator_api_action_poll_hwid_5726A462E46742B7_license_key_1784144682912_c89f29c4.json | 2
+  indicator_api_action_poll_hwid_5726A462E46742B7_license_key_1784144691651_72e158ba.json | 2
+  indicator_api_action_poll_hwid_5726A462E46742B7_license_key_1784144692968_294b8d4e.json | 2
+  indicator_api_action_poll_hwid_5726A462E46742B7_license_key_1784144702934_889dcb71.json | 1
+  indicator_api_action_poll_hwid_5726A462E46742B7_license_key_1784144706579_9813e66c.json | 1
+  indicator_api_action_poll_hwid_5726A462E46742B7_license_key_1784144717440_45edfafd.json | 2
+  indicator_api_action_poll_hwid_5726A462E46742B7_license_key_1784144718391_f6886fff.json | 2
+  indicator_api_action_poll_hwid_5726A462E46742B7_license_key_1784144727089_e0f188de.json | 2
+  indicator_api_action_poll_hwid_5726A462E46742B7_license_key_1784144728121_56fa9f44.json | 1
+  indicator_api_action_poll_hwid_5726A462E46742B7_license_key_1784144748957_f6d83b7e.json | 2
+  indicator_api_action_poll_hwid_5726A462E46742B7_license_key_1784144752287_3ab56a1d.json | 2
+  indicator_api_action_poll_hwid_5726A462E46742B7_license_key_1784144761979_2ef3f2d4.json | 2
+  indicator_api_action_poll_hwid_5726A462E46742B7_license_key_1784144763134_b2a3f368.json | 2
+  indicator_api_action_poll_hwid_5726A462E46742B7_license_key_1784144771803_54aa6b25.json | 1
+  indicator_api_action_poll_hwid_5726A462E46742B7_license_key_1784144781826_3fa47f6b.json | 2
+  indicator_api_action_poll_hwid_5726A462E46742B7_license_key_1784144783357_a9a58277.json | 2
+  indicator_api_action_poll_hwid_5726A462E46742B7_license_key_1784144793206_e7245870.json | 1
+  indicator_api_action_poll_hwid_5726A462E46742B7_license_key_1784144797016_8d3c51f0.json | 1
+  indicator_api_action_poll_hwid_5726A462E46742B7_license_key_1784144803340_5a60af3b.json | 2
+  indicator_api_action_poll_hwid_5726A462E46742B7_license_key_1784144807552_093166ee.json | 2
+  indicator_api_action_poll_hwid_5726A462E46742B7_license_key_1784144817230_70540baa.json | 1
+  indicator_api_action_poll_hwid_5726A462E46742B7_license_key_1784144827175_43deacf4.json | 1
+  indicator_api_action_poll_hwid_5726A462E46742B7_license_key_1784144828541_161aa532.json | 2
+  indicator_api_action_poll_hwid_5726A462E46742B7_license_key_1784144837412_a1a219e2.json | 2
+  indicator_api_action_poll_hwid_5726A462E46742B7_license_key_1784144838226_6e76784a.json | 1
+  indicator_api_action_poll_hwid_5726A462E46742B7_license_key_1784144847105_99b26414.json | 1
+  indicator_api_action_poll_hwid_5726A462E46742B7_license_key_1784144848144_d81f5357.json | 1
+  indicator_api_action_poll_hwid_5726A462E46742B7_license_key_1784144856978_93c869f4.json | 1
+  indicator_api_action_poll_hwid_5726A462E46742B7_license_key_1784144858142_0c4c744f.json | 2
+  indicator_api_action_poll_hwid_5726A462E46742B7_license_key_1784144868326_85372b98.json | 2
+  indicator_api_action_poll_hwid_5726A462E46742B7_license_key_1784144872274_04c75861.json | 2
+  indicator_api_action_poll_hwid_5726A462E46742B7_license_key_1784144878307_c2ac811f.json | 2
+  indicator_api_action_poll_hwid_5726A462E46742B7_license_key_1784144881939_b5ccb9d2.json | 1
+  indicator_api_action_poll_hwid_5726A462E46742B7_license_key_1784144887917_1aa90543.json | 2
+  indicator_api_action_poll_hwid_5726A462E46742B7_license_key_1784144891992_629f216e.json | 2
+  indicator_api_action_poll_hwid_5726A462E46742B7_license_key_1784144901989_1bff04b2.json | 1
+  indicator_api_action_poll_hwid_5726A462E46742B7_license_key_1784144903109_9a7c6d5a.json | 2
+  indicator_api_action_poll_hwid_5726A462E46742B7_license_key_1784144912499_5966eae3.json | 2
+  indicator_api_action_poll_hwid_5726A462E46742B7_license_key_1784144913127_765d5996.json | 1
+  indicator_api_action_poll_hwid_5726A462E46742B7_license_key_1784144922036_5230bc6e.json | 1
+  indicator_api_action_poll_hwid_5726A462E46742B7_license_key_1784144923007_a371ead9.json | 1
+  indicator_api_action_poll_hwid_5726A462E46742B7_license_key_1784144931921_8740f7d7.json | 2
+  indicator_api_action_poll_hwid_5726A462E46742B7_license_key_1784144932991_d48a1d9a.json | 1
+  indicator_api_action_poll_hwid_5726A462E46742B7_license_key_1784144946943_36265981.json | 1
+  indicator_api_action_poll_hwid_5726A462E46742B7_license_key_1784144953374_474e1e96.json | 2
+  indicator_api_action_poll_hwid_5726A462E46742B7_license_key_1784144957394_6e254171.json | 1
+  indicator_api_action_poll_hwid_5726A462E46742B7_license_key_1784144963228_0a9cc126.json | 2
+  indicator_api_action_poll_hwid_5726A462E46742B7_license_key_1784144967269_6df5ce9f.json | 2
+  indicator_api_action_poll_hwid_5726A462E46742B7_license_key_1784144973078_bb36dd4a.json | 2
+  indicator_api_action_poll_hwid_5726A462E46742B7_license_key_1784144987415_1c5c2ef3.json | 2
+  indicator_api_action_poll_hwid_5726A462E46742B7_license_key_1784144988284_ddd6d06e.json | 2
+  indicator_api_action_poll_hwid_5726A462E46742B7_license_key_1784144996996_3fcb35df.json | 1
+  indicator_api_action_poll_hwid_5726A462E46742B7_license_key_1784144998309_a8c03447.json | 2
+  indicator_api_action_poll_hwid_5726A462E46742B7_license_key_1784145007168_60d8451f.json | 2
+  indicator_api_action_poll_hwid_5726A462E46742B7_license_key_1784145008314_a2e8d6a4.json | 2
+  indicator_api_action_poll_hwid_5726A462E46742B7_license_key_1784145017013_040bd1e3.json | 2
+  indicator_api_action_poll_hwid_5726A462E46742B7_license_key_1784145028510_c358087a.json | 1
+  indicator_api_action_poll_hwid_5726A462E46742B7_license_key_1784145032197_0f6b2848.json | 1
+  indicator_api_action_poll_hwid_5726A462E46742B7_license_key_1784145038507_c9672a13.json | 2
+  indicator_api_action_poll_hwid_5726A462E46742B7_license_key_1784145042217_7f0d4758.json | 2
+  indicator_api_action_poll_hwid_5726A462E46742B7_license_key_1784145052233_94e9cf20.json | 1
+  indicator_api_action_poll_hwid_5726A462E46742B7_license_key_1784145053335_8e88962b.json | 2
+  indicator_api_action_poll_hwid_5726A462E46742B7_license_key_1784145062316_4e38ab6d.json | 1
+  indicator_api_action_poll_hwid_5726A462E46742B7_license_key_1784145063370_c4c7b459.json | 2
+  indicator_api_action_poll_hwid_5726A462E46742B7_license_key_1784145072311_ce33d5b1.json | 2
+  indicator_api_action_poll_hwid_5726A462E46742B7_license_key_1784145073206_71f78863.json | 1
+  indicator_api_action_poll_hwid_5726A462E46742B7_license_key_1784145082179_45345c72.json | 1
+  indicator_api_action_poll_hwid_5726A462E46742B7_license_key_1784145083403_4507d8cd.json | 1
+  indicator_api_action_poll_hwid_5726A462E46742B7_license_key_1784145092195_e0a5790e.json | 1
+  indicator_api_action_poll_hwid_5726A462E46742B7_license_key_1784145093385_fbe54f02.json | 1
+  indicator_api_action_poll_hwid_5726A462E46742B7_license_key_1784145103399_69e0fd22.json | 2
+  indicator_api_action_poll_hwid_5726A462E46742B7_license_key_1784145113259_3c3074b8.json | 1
+  indicator_api_action_poll_hwid_5726A462E46742B7_license_key_1784145117198_7e1681e9.json | 1
+  indicator_api_action_poll_hwid_5726A462E46742B7_license_key_1784145123105_d3779c75.json | 1
+  indicator_api_action_poll_hwid_5726A462E46742B7_license_key_1784145127383_d2838a14.json | 2
+  indicator_api_action_poll_hwid_5726A462E46742B7_license_key_1784145137245_4d8266b1.json | 1
+  indicator_api_action_poll_hwid_5726A462E46742B7_license_key_1784145138270_14184751.json | 1
+  indicator_api_action_poll_hwid_5726A462E46742B7_license_key_1784145147266_f4945097.json | 2
+  indicator_api_action_poll_hwid_5726A462E46742B7_license_key_1784145148451_fc627690.json | 2
+  indicator_api_action_poll_hwid_5726A462E46742B7_license_key_1784145157283_7a5a5fa5.json | 2
+  indicator_api_action_poll_hwid_5726A462E46742B7_license_key_1784145158321_8cc3df8f.json | 2
+  indicator_api_action_poll_hwid_5726A462E46742B7_license_key_1784145168646_474d324a.json | 2
+  indicator_api_action_poll_hwid_5726A462E46742B7_license_key_1784145172273_3baf42e7.json | 1
+  indicator_api_action_poll_hwid_5726A462E46742B7_license_key_1784145178210_9d0293a9.json | 1
+  indicator_api_action_poll_hwid_5726A462E46742B7_license_key_1784145182287_c7c786b1.json | 1
+  indicator_api_action_poll_hwid_5726A462E46742B7_license_key_1784145192645_2ccfcec6.json | 2
+  indicator_api_action_poll_hwid_5726A462E46742B7_license_key_1784145193403_a87c653e.json | 1
+  indicator_api_action_poll_hwid_5726A462E46742B7_license_key_1784145212346_9b2b17b2.json | 1
+  indicator_api_action_poll_hwid_5726A462E46742B7_license_key_1784145213724_76602b1a.json | 1
+  indicator_api_action_poll_hwid_5726A462E46742B7_license_key_1784145223885_7e5afb81.json | 2
+  indicator_api_action_poll_hwid_5726A462E46742B7_license_key_1784145227359_f159719f.json | 1
+  indicator_api_action_poll_hwid_5726A462E46742B7_license_key_1784145237544_bb5310a4.json | 1
+  indicator_api_action_poll_hwid_5726A462E46742B7_license_key_1784145238758_3befc48a.json | 1
+  indicator_api_action_poll_hwid_5726A462E46742B7_license_key_1784145248793_156265f5.json | 2
+  indicator_api_action_poll_hwid_5726A462E46742B7_license_key_1784145257595_4625c1ec.json | 2
+  indicator_api_action_poll_hwid_5726A462E46742B7_license_key_1784145258643_4d222aae.json | 2
+  indicator_api_action_poll_hwid_5726A462E46742B7_license_key_1784145269057_5bc7f637.json | 2
+  indicator_api_action_poll_hwid_5726A462E46742B7_license_key_1784145272938_8e51e6f3.json | 3
+  indicator_api_action_poll_hwid_5726A462E46742B7_license_key_1784145278341_f07e9bb5.json | 1
+  indicator_api_action_poll_hwid_5726A462E46742B7_license_key_1784145282461_4c2fc146.json | 2
+  indicator_api_action_poll_hwid_5726A462E46742B7_license_key_1784145292444_32865d6d.json | 1
+  indicator_api_action_poll_hwid_5726A462E46742B7_license_key_1784145302714_644e0a4c.json | 1
+  indicator_api_action_poll_hwid_5726A462E46742B7_license_key_1784145303911_a66115f8.json | 2
+  indicator_api_action_poll_hwid_5726A462E46742B7_license_key_1784145312478_7bcb07bf.json | 2
+  indicator_api_action_poll_hwid_5726A462E46742B7_license_key_1784145314175_9ae40ab9.json | 3
+  indicator_api_action_poll_hwid_5726A462E46742B7_license_key_1784145327836_357b7102.json | 2
+  indicator_api_action_poll_hwid_5726A462E46742B7_license_key_1784145328599_5fd9dc2f.json | 1
+  indicator_api_action_poll_hwid_5726A462E46742B7_license_key_1784145337800_2b554645.json | 2
+  indicator_api_action_poll_hwid_5726A462E46742B7_license_key_1784145338797_0ffcf588.json | 2
+  indicator_api_action_poll_hwid_5726A462E46742B7_license_key_1784145352786_fe502f76.json | 2
+  indicator_api_action_poll_hwid_5726A462E46742B7_license_key_1784145358794_40ee3550.json | 1
+  indicator_api_action_poll_hwid_5726A462E46742B7_license_key_1784145362615_32c723b1.json | 1
+  indicator_api_action_poll_hwid_5726A462E46742B7_license_key_1784145372826_8ec12c4f.json | 3
+  indicator_api_action_poll_hwid_5726A462E46742B7_license_key_1784145374284_a0d4479c.json | 1
+  indicator_api_action_poll_hwid_5726A462E46742B7_license_key_1784145382533_588404e7.json | 1
+  indicator_api_action_poll_hwid_5726A462E46742B7_license_key_1784145384027_8e559cf4.json | 2
+  indicator_api_action_poll_hwid_5726A462E46742B7_license_key_1784145394035_3afc7856.json | 2
+  indicator_api_action_poll_hwid_5726A462E46742B7_license_key_1784145397683_01d42bed.json | 1
+  indicator_api_action_poll_hwid_5726A462E46742B7_license_key_1784145408054_71da3e5a.json | 2
+  indicator_api_action_poll_hwid_5726A462E46742B7_license_key_1784145408731_73b3b2ee.json | 1
+  indicator_api_action_poll_hwid_5726A462E46742B7_license_key_1784145417770_3ab570f9.json | 1
+  indicator_api_action_poll_hwid_5726A462E46742B7_license_key_1784145428100_92bb808d.json | 2
+  indicator_api_action_poll_hwid_5726A462E46742B7_license_key_1784145429103_88dbefae.json | 2
+  indicator_api_action_poll_hwid_5726A462E46742B7_license_key_1784145442868_fd265268.json | 1
+  indicator_api_action_poll_hwid_5726A462E46742B7_license_key_1784145449119_b2300fd7.json | 2
+  indicator_api_action_poll_hwid_5726A462E46742B7_license_key_1784145463257_c8dfd942.json | 2
+  indicator_api_action_poll_hwid_5726A462E46742B7_license_key_1784145464535_21beceec.json | 2
+  indicator_api_action_poll_hwid_5726A462E46742B7_license_key_1784145473105_dd16debf.json | 3
+  indicator_api_action_poll_hwid_5726A462E46742B7_license_key_1784145474163_52474250.json | 1
+  indicator_api_action_poll_hwid_5726A462E46742B7_license_key_1784145483004_e9d2ee04.json | 1
+  indicator_api_action_poll_hwid_5726A462E46742B7_license_key_1784145484338_d426fb31.json | 2
+  indicator_api_action_poll_hwid_5726A462E46742B7_license_key_1784145494318_b92c0972.json | 2
+  indicator_api_action_poll_hwid_5726A462E46742B7_license_key_1784145498006_a70f3b2d.json | 2
+  indicator_api_action_poll_hwid_5726A462E46742B7_license_key_1784145504192_8d158522.json | 1
+  indicator_api_action_poll_hwid_5726A462E46742B7_license_key_1784145507974_2a2946f2.json | 2
+  indicator_api_action_poll_hwid_5726A462E46742B7_license_key_1784145517861_7f4d377d.json | 1
+  indicator_api_action_poll_hwid_5726A462E46742B7_license_key_1784145519374_c154ddd9.json | 2
+  indicator_api_action_poll_hwid_5726A462E46742B7_license_key_1784145528029_40188f34.json | 2
+  indicator_api_action_poll_hwid_5726A462E46742B7_license_key_1784145529059_c86e37b7.json | 1
+  indicator_api_action_poll_hwid_5726A462E46742B7_license_key_1784145539259_7c285ace.json | 1
+  indicator_api_action_poll_hwid_5726A462E46742B7_license_key_1784145549399_d175de97.json | 2
+  indicator_api_action_poll_hwid_5726A462E46742B7_license_key_1784145553048_a5be61b1.json | 2
+  indicator_api_action_poll_hwid_5726A462E46742B7_license_key_1784145559110_59abcbd3.json | 2
+  indicator_api_action_poll_hwid_5726A462E46742B7_license_key_1784145563044_86ff3434.json | 2
+  indicator_api_action_poll_hwid_5726A462E46742B7_license_key_1784145572915_883b2072.json | 1
+  indicator_api_action_poll_hwid_5726A462E46742B7_license_key_1784145574265_b5d2263b.json | 2
+  indicator_api_action_poll_hwid_5726A462E46742B7_license_key_1784145582935_7ca84df6.json | 1
+  indicator_api_action_poll_hwid_5726A462E46742B7_license_key_1784145584317_43a3dc16.json | 1
+  indicator_api_action_poll_hwid_5726A462E46742B7_license_key_1784145592945_c611dcf8.json | 2
+  indicator_api_action_poll_hwid_5726A462E46742B7_license_key_1784145594511_563fc9fb.json | 2
+  indicator_api_action_poll_hwid_5726A462E46742B7_license_key_1784145608163_a8971448.json | 2
+  indicator_api_action_poll_hwid_5726A462E46742B7_license_key_1784145609567_cc4ee6d1.json | 2
+  indicator_api_action_poll_hwid_5726A462E46742B7_license_key_1784145622995_c3d935aa.json | 1
+
+-- contiguidade (gap<=60s = mesmo run) --
+  timestamps unicos: 906
+  gap min/max/mediano (s): 0/87510/1
+  maior run contiguo: 894 leituras, span 3457s (57.6 min)

@@ -1,0 +1,32 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.pytest_cache/
+
+# Credenciais / secrets
+.env
+*.key
+
+# Logs e saídas
+*.log
+/tmp/
+proxy_dumps/
+
+# Captures e dados grandes (fora do repo)
+parquet/
+D:/SPECT/GBX-ORIGIN-V3/
+
+# Relatórios/transcrições grandes
+orig_qqq.json
+relatorio_validacao_numerica.txt
+relatorio_validacao.txt
+
+# Backups e variantes arquivadas
+*.bak
+barchart_integration_archive.py
+ATUALIZAÇÕES/
+
+# Arquivos de captura/dump locais
+*.jsonl
+captura_continua_*

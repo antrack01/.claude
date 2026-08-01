@@ -1,0 +1,538 @@
+// =============================================================================
+// NTDataExporter.cs
+// NinjaTrader 8 - Exporta dados do grafico para JSON (para MCP server)
+//
+// Instalar: Copiar para Documents\NinjaTrader 8\bin\Custom\Strategies\
+// Compilar: NinjaTrader Control Center > New > NinjaScript Editor > Compile
+//
+// Exporta:
+//   - OHLCV (preco + volume)
+//   - Indicadores visiveis no grafico
+//   - Posicoes e conta
+//   - Info do grafico (simbolo, timeframe)
+//
+// Saida: D:\SPECT\nt-data\chart_data.json (atualiza a cada barra)
+// =============================================================================
+
+using System;
+using System.Collections.Generic;
+using System.ComponentModel;
+using System.ComponentModel.DataAnnotations;
+using System.IO;
+using System.Linq;
+using System.Text;
+using NinjaTrader.Cbi;
+using NinjaTrader.Data;
+using NinjaTrader.Gui;
+using NinjaTrader.NinjaScript;
+using NinjaTrader.Gui.Chart;
+using System.Reflection;
+using System.Drawing;
+
+namespace NinjaTrader.NinjaScript.Strategies
+{
+    public class NTDataExporter : Strategy
+    {
+        #region Variables
+
+        private string outputDir;
+        private string outputFile;
+        private int updateCounter;
+        private DateTime lastWriteTime;
+        private StringBuilder jsonBuffer;
+        private DateTime lastScreenshotTime = DateTime.MinValue;
+
+        #endregion
+
+        #region User Parameters
+
+        [NinjaScriptProperty]
+        [Display(Name = "Diretorio de saida", Description = "Caminho onde os JSONs serao salvos", Order = 0, GroupName = "1. Export")]
+        public string OutputDirectory { get; set; }
+
+        [NinjaScriptProperty]
+        [Display(Name = "Intervalo (segundos)", Description = "Minimo segundos entre escritas", Order = 1, GroupName = "1. Export")]
+        public int WriteIntervalSeconds { get; set; }
+
+        [NinjaScriptProperty]
+        [Display(Name = "Exportar OHLCV", Description = "Exportar dados de preco e volume", Order = 2, GroupName = "1. Export")]
+        public bool ExportOHLCV { get; set; }
+
+        [NinjaScriptProperty]
+        [Display(Name = "Exportar indicadores", Description = "Exportar valores dos indicadores no grafico", Order = 3, GroupName = "1. Export")]
+        public bool ExportIndicators { get; set; }
+
+        [NinjaScriptProperty]
+        [Display(Name = "Exportar conta", Description = "Exportar info de conta e posicoes", Order = 4, GroupName = "1. Export")]
+        public bool ExportAccount { get; set; }
+
+        [NinjaScriptProperty]
+        [Range(1, 500)]
+        [Display(Name = "Barras historicas", Description = "Quantas barras historicas exportar", Order = 5, GroupName = "1. Export")]
+        public int HistoricalBars { get; set; }
+
+        [NinjaScriptProperty]
+        [Display(Name = "Exportar RTI CSV", Description = "Exportar dados do RTI (GammaLevels + OptionsSentiment) do CSV", Order = 6, GroupName = "1. Export")]
+        public bool ExportRTI { get; set; }
+
+        [NinjaScriptProperty]
+        [Display(Name = "RTI CSV Path", Description = "Caminho do CSV do RTI Server", Order = 7, GroupName = "1. Export")]
+        public string RTICsvPath { get; set; }
+
+        [NinjaScriptProperty]
+        [Display(Name = "Exportar Screenshot", Description = "Capturar screenshot do chart via GetScreenshot", Order = 8, GroupName = "1. Export")]
+        public bool ExportScreenshot { get; set; }
+
+        [NinjaScriptProperty]
+        [Range(1, 300)]
+        [Display(Name = "Intervalo Screenshot (s)", Description = "Segundos entre capturas de screenshot", Order = 9, GroupName = "1. Export")]
+        public int ScreenshotIntervalSeconds { get; set; }
+
+        #endregion
+
+        #region OnStateChange
+
+        protected override void OnStateChange()
+        {
+            if (State == State.SetDefaults)
+            {
+                Description = "Exporta dados do grafico para JSON para consumo externo (MCP server)";
+                Name = "NTDataExporter";
+                IsOverlay = true;
+                Calculate = Calculate.OnBarClose;
+
+                OutputDirectory = @"D:\SPECT\nt-data";
+                WriteIntervalSeconds = 2;
+                ExportOHLCV = true;
+                ExportIndicators = true;
+                ExportAccount = true;
+                HistoricalBars = 100;
+                ExportRTI = true;
+                RTICsvPath = @"D:\SPECT\RTI-Local\sample_gamma_levels.csv";
+                ExportScreenshot = true;
+                ScreenshotIntervalSeconds = 30;
+            }
+            else if (State == State.Configure)
+            {
+            }
+            else if (State == State.DataLoaded)
+            {
+                outputDir = OutputDirectory;
+                if (!Directory.Exists(outputDir))
+                    Directory.CreateDirectory(outputDir);
+
+                outputFile = Path.Combine(outputDir, "chart_data.json");
+                jsonBuffer = new StringBuilder(4096);
+                lastWriteTime = DateTime.MinValue;
+
+                Print(string.Format("NTDataExporter: Saida = {0}", outputFile));
+            }
+            else if (State == State.Terminated)
+            {
+                // Escreve arquivo final vazio para indicar que parou
+                try
+                {
+                    File.WriteAllText(
+                        Path.Combine(outputDir, "chart_status.json"),
+                        "{\"status\":\"stopped\",\"timestamp\":\"" + DateTime.Now.ToString("o") + "\"}"
+                    );
+                }
+                catch { }
+            }
+        }
+
+        #endregion
+
+        #region OnBarUpdate
+
+        protected override void OnBarUpdate()
+        {
+            if (CurrentBar < 10) return;
+
+            // Respeita intervalo minimo
+            if ((DateTime.Now - lastWriteTime).TotalSeconds < WriteIntervalSeconds)
+                return;
+
+            try
+            {
+                ExportData();
+                lastWriteTime = DateTime.Now;
+            }
+            catch (Exception ex)
+            {
+                Print("NTDataExporter error: " + ex.Message);
+            }
+        }
+
+        #endregion
+
+        #region Export Logic
+
+        private void ExportData()
+        {
+            jsonBuffer.Clear();
+            jsonBuffer.Append("{\n");
+
+            // Timestamp
+            jsonBuffer.AppendFormat("  \"timestamp\": \"{0}\",\n", DateTime.Now.ToString("o"));
+            jsonBuffer.AppendFormat("  \"barTime\": \"{0}\",\n", Time[0].ToString("o"));
+            jsonBuffer.AppendFormat("  \"currentBar\": {0},\n", CurrentBar);
+
+            // Chart info
+            jsonBuffer.AppendFormat("  \"symbol\": \"{0}\",\n", Instrument.MasterInstrument.Name);
+            jsonBuffer.AppendFormat("  \"tickSize\": {0},\n", Instrument.MasterInstrument.TickSize.ToString(System.Globalization.CultureInfo.InvariantCulture));
+            jsonBuffer.AppendFormat("  \"timeframe\": \"{0}\",\n", BarsPeriod.Value.ToString() + BarsPeriod.BarsPeriodType.ToString());
+
+            // OHLCV
+            if (ExportOHLCV)
+            {
+                ExportOHLCVData();
+            }
+
+            // Indicators
+            if (ExportIndicators)
+            {
+                ExportIndicatorData();
+            }
+
+            // RTI (Gamma Levels + Sentiment via reflection)
+            if (ExportRTI)
+            {
+                ExportRTIData();
+            }
+
+            // Account
+            if (ExportAccount)
+            {
+                ExportAccountData();
+            }
+
+            // Screenshot
+            if (ExportScreenshot)
+            {
+                ExportScreenshotData();
+            }
+
+            jsonBuffer.Append("}\n");
+
+            // Escreve atomicamente (rename)
+            string tempFile = outputFile + ".tmp";
+            File.WriteAllText(tempFile, jsonBuffer.ToString(), Encoding.UTF8);
+            if (File.Exists(outputFile))
+                File.Delete(outputFile);
+            File.Move(tempFile, outputFile);
+
+            // Status
+            File.WriteAllText(
+                Path.Combine(outputDir, "chart_status.json"),
+                string.Format("{{\"status\":\"running\",\"lastUpdate\":\"{0}\",\"bars\":{1}}}",
+                    DateTime.Now.ToString("o"), CurrentBar)
+            );
+        }
+
+        private void ExportOHLCVData()
+        {
+            int barsToExport = Math.Min(HistoricalBars, CurrentBar);
+
+            jsonBuffer.Append("  \"ohlcv\": [\n");
+            for (int i = barsToExport - 1; i >= 0; i--)
+            {
+                int barIdx = i;
+                jsonBuffer.AppendFormat("    {{\"t\":\"{0}\",\"o\":{1},\"h\":{2},\"l\":{3},\"c\":{4},\"v\":{5}}}",
+                    Time[barIdx].ToString("o"),
+                    Open[barIdx].ToString(System.Globalization.CultureInfo.InvariantCulture),
+                    High[barIdx].ToString(System.Globalization.CultureInfo.InvariantCulture),
+                    Low[barIdx].ToString(System.Globalization.CultureInfo.InvariantCulture),
+                    Close[barIdx].ToString(System.Globalization.CultureInfo.InvariantCulture),
+                    Volume[barIdx].ToString(System.Globalization.CultureInfo.InvariantCulture)
+                );
+                if (i > 0) jsonBuffer.Append(",");
+                jsonBuffer.Append("\n");
+            }
+            jsonBuffer.Append("  ],\n");
+
+            // Current bar (real-time)
+            jsonBuffer.Append("  \"currentPrice\": {\n");
+            jsonBuffer.AppendFormat("    \"last\": {0},\n", Close[0].ToString(System.Globalization.CultureInfo.InvariantCulture));
+            jsonBuffer.AppendFormat("    \"open\": {0},\n", Open[0].ToString(System.Globalization.CultureInfo.InvariantCulture));
+            jsonBuffer.AppendFormat("    \"high\": {0},\n", High[0].ToString(System.Globalization.CultureInfo.InvariantCulture));
+            jsonBuffer.AppendFormat("    \"low\": {0},\n", Low[0].ToString(System.Globalization.CultureInfo.InvariantCulture));
+            jsonBuffer.AppendFormat("    \"volume\": {0},\n", Volume[0].ToString(System.Globalization.CultureInfo.InvariantCulture));
+            jsonBuffer.AppendFormat("    \"bid\": {0},\n", GetCurrentBid().ToString(System.Globalization.CultureInfo.InvariantCulture));
+            jsonBuffer.AppendFormat("    \"ask\": {0}\n", GetCurrentAsk().ToString(System.Globalization.CultureInfo.InvariantCulture));
+            jsonBuffer.Append("  },\n");
+        }
+
+        private void ExportIndicatorData()
+        {
+            // Exporta indicadores conhecidos que podem estar no grafico
+            // O usuario pode adicionar mais conforme necessario
+            jsonBuffer.Append("  \"indicators\": {\n");
+
+            bool first = true;
+
+            // EMAs do grafico
+            ExportIndicatorValue(ref first, "EMA_9", () => EMA(9)[0]);
+            ExportIndicatorValue(ref first, "EMA_20", () => EMA(20)[0]);
+            ExportIndicatorValue(ref first, "EMA_50", () => EMA(50)[0]);
+            ExportIndicatorValue(ref first, "EMA_100", () => EMA(100)[0]);
+
+            jsonBuffer.Append("\n  },\n");
+
+            // Parametros usados
+            jsonBuffer.Append("  \"indicatorParams\": {\n");
+            jsonBuffer.Append("    \"emas\": [9, 20, 50, 100]\n");
+            jsonBuffer.Append("  },\n");
+        }
+
+        private void ExportIndicatorValue(ref bool first, string name, Func<double> getter)
+        {
+            try
+            {
+                double val = getter();
+                if (!double.IsNaN(val) && !double.IsInfinity(val))
+                {
+                    if (!first) jsonBuffer.Append(",\n");
+                    jsonBuffer.AppendFormat("    \"{0}\": {1}", name, val.ToString(System.Globalization.CultureInfo.InvariantCulture));
+                    first = false;
+                }
+            }
+            catch { }
+        }
+
+        private void ExportRTIData()
+        {
+            try
+            {
+                var chart = ChartControl;
+                if (chart == null)
+                {
+                    jsonBuffer.Append("  \"rti\": { \"error\": \"ChartControl not available\" },\n");
+                    return;
+                }
+
+                // Scan indicators from all chart panels
+                object nqData = null, qqqData = null, sentimentData = null;
+                bool foundNq = false, foundQqq = false, foundSentiment = false;
+
+                foreach (ChartPanel panel in chart.ChartPanels)
+                {
+                    foreach (ChartObject chartObj in panel.ChartObjects)
+                    {
+                        var ns = chartObj != null ? chartObj.NinjaScript : null;
+                        if (ns == null) continue;
+                        Type t = ns.GetType();
+                        string className = t.Name;
+
+                        if (className == "RetailTraderPointV3_Local")
+                        {
+                            string ticker = ReadPropString(ns, "Ticker");
+                            var field = t.GetField("latestData", BindingFlags.NonPublic | BindingFlags.Instance);
+                            var data = field != null ? field.GetValue(ns) : null;
+                            if (ticker == "NQ_NDX") { nqData = data; foundNq = true; }
+                            else if (ticker == "QQQ") { qqqData = data; foundQqq = true; }
+                        }
+                        else if (className == "RT_OptionsSentiment_Local")
+                        {
+                            var field = t.GetField("latestData", BindingFlags.NonPublic | BindingFlags.Instance);
+                            sentimentData = field != null ? field.GetValue(ns) : null;
+                            foundSentiment = true;
+                        }
+                    }
+                }
+
+                jsonBuffer.Append("  \"rti\": {\n");
+
+                // --- NQ_NDX Levels ---
+                jsonBuffer.Append("    \"levels\": {\n");
+                jsonBuffer.Append("      \"NQ_NDX\": {\n");
+                if (foundNq && nqData != null)
+                {
+                    jsonBuffer.AppendFormat("        \"spot\": {0},\n", ReadPropDouble(nqData, "Spot"));
+                    AppendLevelFields(nqData, "        ");
+                }
+                else
+                    jsonBuffer.Append("        \"error\": \"not found\"\n");
+                jsonBuffer.Append("      },\n");
+
+                // --- QQQ Levels ---
+                jsonBuffer.Append("      \"QQQ\": {\n");
+                if (foundQqq && qqqData != null)
+                {
+                    jsonBuffer.AppendFormat("        \"spot\": {0},\n", ReadPropDouble(qqqData, "Spot"));
+                    AppendLevelFields(qqqData, "        ");
+                }
+                else
+                    jsonBuffer.Append("        \"error\": \"not found\"\n");
+                jsonBuffer.Append("      }\n");
+                jsonBuffer.Append("    },\n");
+
+                // --- OptionsSentiment ---
+                jsonBuffer.Append("    \"sentiment\": {\n");
+                if (foundSentiment && sentimentData != null)
+                {
+                    jsonBuffer.AppendFormat("      \"spot\": {0},\n", ReadPropDouble(sentimentData, "Spot"));
+                    AppendSentimentFields(sentimentData, "      ");
+                }
+                else
+                    jsonBuffer.Append("      \"error\": \"not found\"\n");
+                jsonBuffer.Append("    },\n");
+
+                // --- Meta ---
+                jsonBuffer.Append("    \"meta\": {\n");
+                jsonBuffer.Append("      \"source\": \"reflection\",\n");
+                jsonBuffer.AppendFormat("      \"indicatorsFound\": {{ \"nqLevels\": {1}, \"qqqLevels\": {2}, \"sentiment\": {3} }},\n",
+                    "", foundNq ? "true" : "false", foundQqq ? "true" : "false", foundSentiment ? "true" : "false");
+                jsonBuffer.AppendFormat("      \"timestamp\": \"{0}\"\n", DateTime.Now.ToString("o"));
+                jsonBuffer.Append("    }\n");
+
+                jsonBuffer.Append("  },\n");
+            }
+            catch (Exception ex)
+            {
+                jsonBuffer.AppendFormat("  \"rti\": {{ \"error\": \"{0}\" }},\n", ex.Message.Replace("\"", "'"));
+            }
+        }
+
+        private void AppendLevelFields(object data, string indent)
+        {
+            // GEX Levels
+            jsonBuffer.AppendFormat(indent + "\"z_mlgamma\": {0},\n", ReadPropDouble(data, "Z_MLGamma"));
+            jsonBuffer.AppendFormat(indent + "\"z_msgamma\": {0},\n", ReadPropDouble(data, "Z_MSGamma"));
+            jsonBuffer.AppendFormat(indent + "\"o_mlgamma\": {0},\n", ReadPropDouble(data, "O_MLGamma"));
+            jsonBuffer.AppendFormat(indent + "\"o_msgamma\": {0},\n", ReadPropDouble(data, "O_MSGamma"));
+            // Walls
+            jsonBuffer.AppendFormat(indent + "\"zero_mcall\": {0},\n", ReadPropDouble(data, "Zero_MCall"));
+            jsonBuffer.AppendFormat(indent + "\"zero_mput\": {0},\n", ReadPropDouble(data, "Zero_MPut"));
+            jsonBuffer.AppendFormat(indent + "\"one_mcall\": {0},\n", ReadPropDouble(data, "One_MCall"));
+            jsonBuffer.AppendFormat(indent + "\"one_mput\": {0},\n", ReadPropDouble(data, "One_MPut"));
+            // Flow
+            jsonBuffer.AppendFormat(indent + "\"gexoflow\": {0},\n", ReadPropDouble(data, "GexOFlow"));
+            jsonBuffer.AppendFormat(indent + "\"one_gexoflow\": {0},\n", ReadPropDouble(data, "OneGexOFlow"));
+            jsonBuffer.AppendFormat(indent + "\"cvroflow\": {0},\n", ReadPropDouble(data, "CrvOFlow"));
+            jsonBuffer.AppendFormat(indent + "\"one_cvroflow\": {0},\n", ReadPropDouble(data, "OneCrvOFlow"));
+            // Classic Majors
+            jsonBuffer.AppendFormat(indent + "\"zero_gamma\": {0},\n", ReadPropDouble(data, "ZeroGamma"));
+            jsonBuffer.AppendFormat(indent + "\"mpos_vol\": {0},\n", ReadPropDouble(data, "MajorPosVol"));
+            jsonBuffer.AppendFormat(indent + "\"mneg_vol\": {0},\n", ReadPropDouble(data, "MajorNegVol"));
+            jsonBuffer.AppendFormat(indent + "\"mpos_oi\": {0},\n", ReadPropDouble(data, "MajorPosOI"));
+            jsonBuffer.AppendFormat(indent + "\"mneg_oi\": {0},\n", ReadPropDouble(data, "MajorNegOI"));
+            jsonBuffer.AppendFormat(indent + "\"net_gex_vol\": {0},\n", ReadPropDouble(data, "NetGexVol"));
+            // State Majors
+            jsonBuffer.AppendFormat(indent + "\"state_zero_gamma\": {0},\n", ReadPropDouble(data, "StateZeroGamma"));
+            jsonBuffer.AppendFormat(indent + "\"state_mpos_vol\": {0},\n", ReadPropDouble(data, "StateMajorPosVol"));
+            jsonBuffer.AppendFormat(indent + "\"state_mneg_vol\": {0},\n", ReadPropDouble(data, "StateMajorNegVol"));
+            jsonBuffer.AppendFormat(indent + "\"state_net_gex_vol\": {0}\n", ReadPropDouble(data, "StateNetGex"));
+        }
+
+        private void AppendSentimentFields(object data, string indent)
+        {
+            // DEX aggregated
+            jsonBuffer.AppendFormat(indent + "\"agg_dex\": {0},\n", ReadPropDouble(data, "AggDex"));
+            jsonBuffer.AppendFormat(indent + "\"one_agg_dex\": {0},\n", ReadPropDouble(data, "OneAggDex"));
+            jsonBuffer.AppendFormat(indent + "\"agg_call_dex\": {0},\n", ReadPropDouble(data, "AggCallDex"));
+            jsonBuffer.AppendFormat(indent + "\"one_agg_call_dex\": {0},\n", ReadPropDouble(data, "OneAggCallDex"));
+            jsonBuffer.AppendFormat(indent + "\"agg_put_dex\": {0},\n", ReadPropDouble(data, "AggPutDex"));
+            jsonBuffer.AppendFormat(indent + "\"one_agg_put_dex\": {0},\n", ReadPropDouble(data, "OneAggPutDex"));
+            // DEX net
+            jsonBuffer.AppendFormat(indent + "\"net_dex\": {0},\n", ReadPropDouble(data, "NetDex"));
+            jsonBuffer.AppendFormat(indent + "\"one_net_dex\": {0},\n", ReadPropDouble(data, "OneNetDex"));
+            jsonBuffer.AppendFormat(indent + "\"net_call_dex\": {0},\n", ReadPropDouble(data, "NetCallDex"));
+            jsonBuffer.AppendFormat(indent + "\"one_net_call_dex\": {0},\n", ReadPropDouble(data, "OneNetCallDex"));
+            jsonBuffer.AppendFormat(indent + "\"net_put_dex\": {0},\n", ReadPropDouble(data, "NetPutDex"));
+            jsonBuffer.AppendFormat(indent + "\"one_net_put_dex\": {0},\n", ReadPropDouble(data, "OneNetPutDex"));
+            // Orderflow
+            jsonBuffer.AppendFormat(indent + "\"zgr\": {0},\n", ReadPropDouble(data, "Zgr"));
+            jsonBuffer.AppendFormat(indent + "\"ogr\": {0},\n", ReadPropDouble(data, "Ogr"));
+            jsonBuffer.AppendFormat(indent + "\"zcvr\": {0},\n", ReadPropDouble(data, "Zcvr"));
+            jsonBuffer.AppendFormat(indent + "\"ocvr\": {0},\n", ReadPropDouble(data, "Ocvr"));
+            // Flow
+            jsonBuffer.AppendFormat(indent + "\"gexoflow\": {0},\n", ReadPropDouble(data, "GexOFlow"));
+            jsonBuffer.AppendFormat(indent + "\"one_gexoflow\": {0},\n", ReadPropDouble(data, "OneGexOFlow"));
+            jsonBuffer.AppendFormat(indent + "\"cvroflow\": {0},\n", ReadPropDouble(data, "CrvOFlow"));
+            jsonBuffer.AppendFormat(indent + "\"one_cvroflow\": {0}\n", ReadPropDouble(data, "OneCrvOFlow"));
+        }
+
+        private double ReadPropDouble(object obj, string propName)
+        {
+            if (obj == null) return 0;
+            try
+            {
+                var prop = obj.GetType().GetProperty(propName);
+                if (prop == null) return 0;
+                var val = prop.GetValue(obj);
+                if (val is double) return (double)val;
+                if (val is float) return (double)(float)val;
+                if (val is int) return (double)(int)val;
+                if (val is long) return (double)(long)val;
+                return 0;
+            }
+            catch { return 0; }
+        }
+
+        private string ReadPropString(object obj, string propName)
+        {
+            if (obj == null) return "";
+            try
+            {
+                var prop = obj.GetType().GetProperty(propName);
+                if (prop == null) return "";
+                return prop.GetValue(obj) as string ?? "";
+            }
+            catch { return ""; }
+        }
+
+        private void ExportAccountData()
+        {
+            jsonBuffer.Append("  \"account\": {\n");
+
+            try
+            {
+                var account = Account;
+                if (account != null)
+                {
+                    jsonBuffer.AppendFormat("    \"name\": \"{0}\",\n", account.Name);
+                    jsonBuffer.AppendFormat("    \"balance\": {0},\n", account.Get(AccountItem.CashValue, Currency.UsDollar).ToString(System.Globalization.CultureInfo.InvariantCulture));
+                    jsonBuffer.AppendFormat("    \"unrealizedPnL\": {0},\n", account.Get(AccountItem.UnrealizedProfitLoss, Currency.UsDollar).ToString(System.Globalization.CultureInfo.InvariantCulture));
+                    jsonBuffer.AppendFormat("    \"realizedPnL\": {0}\n", account.Get(AccountItem.RealizedProfitLoss, Currency.UsDollar).ToString(System.Globalization.CultureInfo.InvariantCulture));
+                }
+            }
+            catch
+            {
+                jsonBuffer.Append("    \"error\": \"nao foi possivel acessar dados da conta\"\n");
+            }
+
+            jsonBuffer.Append("  },\n");
+
+            // Posicoes
+            jsonBuffer.Append("  \"positions\": [\n");
+            try
+            {
+                bool firstPos = true;
+                foreach (var pos in Account.Positions)
+                {
+                    if (!firstPos) jsonBuffer.Append(",\n");
+                    jsonBuffer.AppendFormat("    {{\"instrument\":\"{0}\",\"quantity\":{1},\"avgPrice\":{2},\"unrealizedPnL\":{3},\"marketPosition\":\"{4}\"}}",
+                        pos.Instrument.MasterInstrument.Name,
+                        pos.Quantity,
+                        pos.AveragePrice.ToString(System.Globalization.CultureInfo.InvariantCulture),
+                        pos.GetUnrealizedProfitLoss(PerformanceUnit.Currency).ToString(System.Globalization.CultureInfo.InvariantCulture),
+                        pos.MarketPosition.ToString()
+                    );
+                    firstPos = false;
+                }
+            }
+            catch { }
+            jsonBuffer.Append("\n  ]\n");
+        }
+
+        private void ExportScreenshotData()
+        {
+            // Screenshot via GetScreenshot nao esta disponivel nesta versao do NT8.
+            // Sera implementado quando migrarmos para AddOn (fase 2).
+            jsonBuffer.Append("  \"screenshot\": \"not available\",\n");
+        }
+
+        #endregion
+    }
+}

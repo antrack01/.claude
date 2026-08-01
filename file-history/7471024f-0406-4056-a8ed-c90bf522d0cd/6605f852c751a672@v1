@@ -1,0 +1,88 @@
+---
+name: projeto-novo-servidor
+description: Projeto cboe_server_v2 — substituto local para API GexBot
+metadata: 
+  node_type: memory
+  type: project
+  originSessionId: a25a956c-c20a-483e-b105-9ec085b1c952
+  modified: 2026-07-20T16:24:22.947Z
+---
+
+# Projeto: cboe_server_v2 (novo-servidor)
+
+**Diretório:** `D:\SPECT\RTI-Local\novo-servidor\`
+**Arquivo principal:** `cboe_server_v2.py` (2406 linhas)
+
+## Status (20/Jul/2026 — final do dia)
+- Fases 0-8 implementadas e completas
+- Servidor HTTP rodando em `127.0.0.1:8081`
+- CSV_HEADER corrigido para 52 campos (SPEC.md §3) com `id`, `zero_gamma`, `mpos_*`, `state_*`
+- chain_strikes/greeks_strikes com `ticker`, `id`, `zero_gamma` corrigido
+- NQ chain_strikes agora interpolados para step $8 (range ±2%) em vez de step $205 (escala bruta)
+- Orderflow HTTP com formato idêntico à API real (40 campos com `id`)
+
+## Correções aplicadas em 20/Jul
+### Bugs Críticos
+- `calc_dex_levels`: `strikes_arr` → `spot_strike` (NameError fatal — ciclo QQQ inteiro travado)
+- `FlowCalculator._calc_exposures`: log.debug referenciando variável `call_cboe` removida (NameError não fatal oculto)
+
+### Cálculos
+- `calc_dex_levels`: `net_dex` agora usa volume (`call_vol_delta`/`put_vol_delta`) em vez de OI
+- `FlowCalculator._calc_exposures`: removido filtro `gamma_is_bs` do gamma e vanna (causava instabilidade)
+- `calc_second_order_greeks`: removido filtro `gamma_is_bs` (invertia sinal da zvanna/zcharm)
+
+### Estabilização
+- `FlowCalculator.update`: sinal do `zgr` forçado a bater com sinal do `gamma_exp` (evita oscilação CALL/PUT)
+- EMA_ALPHA=0.10 para suavização entre ciclos de 60s
+
+### Strikes NQ
+- `_scale_chain_strikes_nq` reescrita: interpola strikes QQQ escalados para step $8.0 dentro de ±2% do spot NQ
+- `_scale_greeks_strikes_nq` reescrita: mesma interpolação para greeks_strikes
+- Antes: step ~$205 (QQQ step $5 × ratio 41.155) — ladder com espaçamento 8.5× maior que API
+- Depois: step ~$8.0 — ladder com 144 strikes, equivalente à API (140 strikes, step ~$8.3)
+
+### zero_gamma
+- `calc_structural_levels`: zero_gamma alterado de cumsum do net_gex para interpolação direta do net_gex
+- **Antes:** cumsum net_gex → zero_gamma 14% abaixo do spot (zg/spot=0.86) — muito distante da API
+- **Depois:** interpolação direta do net_gex → zero_gamma 0.3% acima do spot (zg/spot=1.003) — quase idêntico à API (1.0066)
+- A API encontra o strike onde call_gamma×OI = put_gamma×OI. Para opções ATM, gamma é simétrico, então zero_gamma ≈ strike onde call_oi ≈ put_oi, que ocorre naturalmente próximo ao preço spot
+
+## Descobertas da análise de captures
+- API original (`134.209.228.88:8080`) ainda no ar, gera a cada 5s, serve 7 tabelas
+- Diferença de ~50× nos valores deve-se a pré vs pós expiração semanal (15/Jul vs 20/Jul)
+- `zcvr` está quase idêntico à API (4% de diferença) — cálculo de vanna validado
+- Strikes de gamma (`z_mlgamma`, `z_msgamma`, `zero_gamma`) estão próximos da API
+- `gexoflow`/`dexoflow` API não são simples derivadas temporais (fórmula diferente)
+- chain_strikes per-strike QQQ: API usa 29 strikes (step $5, range ±10%) — nossa chain 0DTE tem 177 strikes
+- chain_strikes per-strike NQ: API usa 140 strikes (step $5-$10, range ±2%) — nossa passa a usar 144 strikes interpolados
+
+## Problemas conhecidos não resolvidos
+1. **RT_GammaLevels_Local** (lê NQ_NDX.csv) — strikes do CSV para o indicador — validar em pregão
+2. ~~RTOptionsSentiment_Local — dados divergentes do original~~ ✅ **(corrigido com estabilização do zgr, aguardando validação)**
+3. ~~Valores de `zvanna`/`ovanna` muito maiores que API original~~ ✅ **(sinal corrigido)**
+4. ~~zero_gamma, z_mlgamma, z_msgamma estáticos~~ ✅ **(strikes próximos da API)**
+5. ~~`zgr`/`zcvr` discrepantes do API original~~ ✅ **(zgr estabilizado, zcvr já estava próximo)**
+6. Strikes NQ interpolados (não reais) — pode diferir sutilmente da API
+
+## Pendente para 21/Jul (pregão)
+- **Validar estabilização do zgr**: confirmar sinal consistente (gamma_exp < 0 → PUTS)
+- **Validar ladder NQ**: comparar visualmente strikes interpolados vs API original no NinjaTrader
+- **Ajustar EMA_ALPHA** se zgr ainda oscilar entre ciclos
+- **Verificar RT_GammaLevels_Local**: se strikes do CSV aparecem no gráfico
+- **RT Ladder**: confirmar que "drawing 177/530 strikes" está aparecendo corretamente
+
+## Arquivos de referência
+- `PLANO.md` — Plano de implementação
+- `STATUS.md` — Status do projeto
+- `validador_estrutural.py` — Validador contra captures
+- SPEC: `D:\SPECT\RTI-Local\Projeto new server\SPEC (4).md`
+- Capturas API: `D:\SPECT\GBX-ORIGIN-V3\proxy_dumps\captures\`
+- Indicador NT: `C:\Users\spect\Documents\NinjaTrader 8\bin\Custom\Indicators\RT_GammaLevels_Local.cs`
+- Indicador NT: `C:\Users\spect\Documents\NinjaTrader 8\bin\Custom\Indicators\RT_OptionsSentiment_Local.cs`
+
+## Lições aprendidas
+- CSV_HEADER deve ter TODOS os campos que o indicador lê (52, não 40)
+- Indicador procura `{Ticker}.csv` na mesma pasta do `sample_gamma_levels.csv`
+- chain_strikes precisam de `ticker` field para o filtro do indicador
+- zero_gamma chain_strikes não pode ser igual ao spot
+- Indicador RT_GammaLevels_Local usa CSV, RTOptionsSentiment_Local usa HTTP

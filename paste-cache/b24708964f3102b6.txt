@@ -1,0 +1,28 @@
+ REtomar - RESUMO — Próxima Sessão
+
+  O que está funcionando  
+  - Proxy na porta 8081 encaminhando para API real
+  - RetailTraderPointV3_Local.cs compila e mostra níveis gamma no gráfico
+  - Indicadores originais (RT_OptionsSentiment_Local.cs, RT_GammaLevels_Local.cs) intactos
+
+  O que está pendente
+
+  - Ladder — aparece 3s e some. Strike cache implementado mas não testado
+  - Possível causa: verificar se cachedClassicStrikes está sendo populado
+
+  Arquivos importantes
+
+  - C:\Users\spect\Documents\NinjaTrader 8\bin\Custom\Indicators\RetailTraderPointV3_Local.cs
+  - D:\SPECT\tools\rti-proxy\test_server_8081.py (proxy)
+  - Backup: C:\Users\spect\Documents\NinjaTrader 8\_backup_v3_cs\
+
+  Regras
+
+  - Não tocar nos arquivos originais (RT_*_Local.cs)
+  - cboe_server_v2 — fase pausada
+Na próxima sessão o que retomar:
+  1. Debug do ladder — aparece 3s e some. Verificar se cachedClassicStrikes está populado
+  2. Injetar base.Print() no DrawLadder pra ver o que acontece
+  3. Se resolver, testar com dados ao vivo
+
+  As memórias estão salvas e vão carregar automático na próxima sessão. Pode limpar sem med

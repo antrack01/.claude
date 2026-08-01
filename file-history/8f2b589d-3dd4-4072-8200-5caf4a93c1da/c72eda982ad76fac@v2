@@ -1,0 +1,103 @@
+---
+name: cboe-server-v2
+description: Projeto cboe_server_v2 — substituto local API GexBot
+status: em desenvolvimento
+ultima-atualizacao: 2026-07-21
+---
+
+# Projeto: cboe_server_v2
+
+## Descrição
+Servidor HTTP local que replica o contrato da API GexBot (gexbot.com)
+usando OpenBB CBOE como fonte de dados de opções. Serve dados para
+indicadores NinjaTrader (RT_GammaLevels, RT_OptionsSentiment).
+
+## Diretório
+`D:\SPECT\RTI-Local\novo-servidor\cboe_server_v2.py`
+
+## Status Atual (21/Jul/2026 — correções pós-sessão)
+✅ Fases 0-8 implementadas
+✅ GEX = Γ × OI × S × 0.01 (validado contra captures)
+✅ VEX = φ(d₁) × d₂ (IV collapse, validado)
+✅ CEX = -γ × d₂ / (2√T) (verificado)
+✅ NQ não copia flow/greeks do QQQ (corrigido 21/Jul)
+✅ net_dex volume-based (fallback, dealer desligado)
+✅ scale_levels_to_nq: DEX 8.23×, GEX 41×, PRICE 41×
+✅ zgr não-zero no 2° ciclo
+✅ gexoflow imbalance-based (280k QQQ)
+✅ greeks_majors endpoint (delta/gamma/vanna/charm)
+✅ chain_levels endpoint (top 5 pos/neg strikes)
+✅ Chain_strikes com interpolação NQ step $8
+✅ Greeks_strikes com delta/gamma/vanna/charm
+✅ CSV com 52 campos para NinjaTrader
+✅ Captura dupla rodando (API original vs nosso servidor)
+✅ dexoflow corrigido: CONTRACT_MULT=100 + DEXOFLOW_SCALE próprio (~2.68e-5)
+✅ NQ com flow/greeks via proxy QQQ escalado (ratio 41.36, dex_ratio 8.23)
+✅ Dealer store sem seed OI (acumula flow apenas, evita 285M)
+🔄 Pendente: NQ sem chain própria (flow/greeks via proxy, não exatos)
+🔄 Pendente: dealer flow-implied em monitoramento (volume-based é oficial)
+🔄 Pendente: refresh 5s em vez de 60s
+
+## Fórmulas Finais
+
+### GEX (GexBot)
+```
+GEX = gamma_BS × OI × S × 0.01
+gamma_BS = φ(d₁) / (S × σ × √T)
+```
+
+### VEX (GexBot — IV Collapse)
+```
+VEX = φ(d₁) × d₂
+```
+(Diferente da vanna BS: -φ(d₁)×d₂/σ)
+
+### CEX (Charm)
+```
+CEX = -γ × d₂ / (2 × √T)
+```
+
+### gexoflow (Imbalance-Based)
+```
+gexoflow = Σ(call_γ × vol_imb × S × 0.01) - Σ(put_γ × vol_imb × S × 0.01)
+dexoflow = Σ(call_δ × vol_imb × 100) + Σ(put_δ × vol_imb × 100)
+vol_imb = side × vol_delta × confidence (classificado por bid/ask/last)
+```
+
+### NQ Scaling
+```
+DEX_ratio  = 0.2 × ratio = 8.231  (net_dex, agg_dex, etc.)
+GEX_ratio  = ratio = 41.155        (net_gex_vol, state_net_gex_vol)
+PRICE_ratio = ratio = 41.155       (zero_gamma, z_mlgamma, etc.)
+```
+
+## Endpoints
+| Endpoint | Status | Descrição |
+|----------|--------|-----------|
+| `action=validate` | ✅ | Health check |
+| `action=data&tables=orderflow` | ✅ | 52 campos |
+| `action=data&tables=classic_majors` | ✅ | GEX majors |
+| `action=data&tables=state_majors` | ✅ | State majors |
+| `action=data&tables=chain_strikes` | ✅ | Per-strike GEX |
+| `action=data&tables=greeks_strikes` | ✅ | Per-strike greeks |
+| `action=data&tables=greeks_majors` | ✅ **Novo** | Aggregated greeks |
+| `action=data&tables=chain_levels` | ✅ **Novo** | Top 5 strikes |
+| `action=poll` | ✅ | Poll incremental |
+| `action=reload` | ✅ | Força recarga |
+
+## Arquivos do Projeto
+- `cboe_server_v2.py` — servidor principal (~3400 linhas)
+- `captura_dupla.py` — captura simultânea (novo 21/Jul)
+- `PLANO.md` — plano de implementação (9 fases)
+- `STATUS.md` — status detalhado
+- `validar_numerico.py` — validação numérica contra captures
+- `validador_estrutural.py` — validação estrutural
+
+## Capturas de Referência
+`D:\SPECT\GBX-ORIGIN-V3\proxy_dumps\captures\`
+
+## Sessões Relacionadas
+- [[sessao-20jul2026]] — implementação inicial
+- [[sessao-20jul2026-parte2]] — bugs + análise captures
+- [[sessao-20jul2026-parte3]] — correções GEX/VEX/CEX
+- [[sessao-21jul2026]] — correções, imbalance, endpoints, validação

@@ -1,0 +1,41 @@
+@echo off
+echo Compilando RetailTraderPointV3_Local (V3 Features)...
+
+set CSC=C:\Windows\Microsoft.NET\Framework\v4.0.30319\csc.exe
+set NT_BIN=C:\Program Files\NinjaTrader 8\bin
+set NT_CUSTOM=C:\Program Files\NinjaTrader 8\bin\Custom\Backup
+set FW64_BIN=C:\Windows\Microsoft.NET\Framework64\v4.0.30319
+set OUTPUT=bin\Release
+
+if not exist "%OUTPUT%" mkdir "%OUTPUT%"
+
+%CSC% /target:library /out:"%OUTPUT%\RetailTraderIndicators_V3_Local.dll" ^
+  /reference:"%NT_BIN%\NinjaTrader.Core.dll" ^
+  /reference:"%NT_CUSTOM%\NinjaTrader.Custom.dll" ^
+  /reference:"%NT_BIN%\NinjaTrader.Gui.dll" ^
+  /reference:"%NT_BIN%\SharpDX.dll" ^
+  /reference:"%NT_BIN%\SharpDX.Direct2D1.dll" ^
+  /reference:"%FW64_BIN%\WPF\WindowsBase.dll" ^
+  /reference:"%FW64_BIN%\WPF\PresentationCore.dll" ^
+  /reference:"System.dll" ^
+  /reference:"System.Management.dll" ^
+  /reference:"System.Xml.dll" ^
+  /reference:"System.ComponentModel.DataAnnotations.dll" ^
+  RetailTraderPointV3_Local.cs ^
+  GammaLevelRecordV3.cs ^
+  StrikeLevelData.cs ^
+  LadderDataSource.cs ^
+  LadderAlignment.cs ^
+  OptionsSentimentRecord.cs ^
+  SentimentDataSource.cs ^
+  SentimentDTESelection.cs ^
+  SentimentFilter.cs ^
+  Properties\AssemblyInfo.cs
+
+if errorlevel 1 (
+    echo ERRO na compilacao!
+) else (
+    echo Compilado com sucesso!
+    echo DLL: %OUTPUT%\RetailTraderIndicators_V3_Local.dll
+)
+pause

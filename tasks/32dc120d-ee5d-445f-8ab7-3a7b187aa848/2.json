@@ -1,0 +1,9 @@
+{
+  "id": "2",
+  "subject": "Adaptar servidor para usar NDX real da OpenBB CBOE",
+  "description": "Modificar fetch_and_write() para buscar chain NDX e calcular GEX/DEX/greeks reais, substituindo o scaling QQQ→NQ",
+  "activeForm": "Adaptando servidor para NDX real",
+  "status": "in_progress",
+  "blocks": [],
+  "blockedBy": []
+}

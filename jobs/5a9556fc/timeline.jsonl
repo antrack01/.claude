@@ -1,0 +1,4 @@
+{"at":"2026-07-18T00:57:43.597Z","state":"working","detail":"ola","text":""}
+{"at":"2026-07-18T01:01:42.819Z","state":"working","detail":"ola","text":""}
+{"at":"2026-07-18T01:04:37.316Z","state":"blocked","detail":"API Error: Unable to connect to API (ConnectionRefused)","text":"API Error: Unable to connect to API (ConnectionRefused)"}
+{"at":"2026-07-25T01:14:50.001Z","state":"done","detail":"greeted user in Portuguese; asked what to work on today","text":"Olá! Como vai? Pronto para continuar o trabalho no servidor.\n\nO que precisamos fazer hoje? Temos várias pendências em andamento — posso dar um resumo do estado atual se quiser."}

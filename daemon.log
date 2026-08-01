@@ -1,0 +1,37 @@
+[2026-07-16T19:42:21.872Z] [supervisor] ─── daemon start ─── version=2.1.208 pid=8988 origin=transient
+[2026-07-16T19:42:23.212Z] [supervisor] auth: no token found, will re-check keychain every 30s
+[2026-07-16T19:42:23.312Z] [supervisor] workers=0
+[2026-07-16T19:42:23.356Z] [bg] bg: control socket bound at \\.\pipe\cc-daemon-*-control
+[2026-07-16T19:42:23.580Z] [bg] bg spawned 275e3569 (spare)
+[2026-07-16T19:42:23.582Z] [bg] bg spawned 0a22cb4b (slash)
+[2026-07-16T20:16:56.339Z] [bg] bg settled 275e3569 (killed)
+[2026-07-16T21:17:25.932Z] [bg] bg settled 0a22cb4b (done)
+[2026-07-16T21:17:30.942Z] [supervisor] idle 5s with no clients — exiting
+[2026-07-16T21:17:30.942Z] [supervisor] shutting down (cause=idle_exit, uptime=5709s, leases=0, live_workers=0)
+[2026-07-18T00:57:35.367Z] [supervisor] ─── daemon start ─── version=2.1.212 pid=8136 origin=transient
+[2026-07-18T00:57:35.594Z] [supervisor] ─── daemon start ─── version=2.1.212 pid=11232 origin=transient
+[2026-07-18T00:57:36.472Z] [supervisor] auth: no token found, will re-check keychain every 30s
+[2026-07-18T00:57:36.808Z] [supervisor] workers=0
+[2026-07-18T00:57:36.875Z] [bg] bg: control socket bound at \\.\pipe\cc-daemon-*-control
+[2026-07-18T00:57:37.081Z] [bg] bg spawned 5a9556fc (slash)
+[2026-07-18T00:57:37.082Z] [bg] bg spawned 35c4a829 (spare)
+[2026-07-18T00:57:39.153Z] [supervisor] auth: no token found, will re-check keychain every 30s
+[2026-07-18T00:57:39.204Z] [supervisor] workers=0
+[2026-07-18T00:57:39.309Z] [supervisor] bg manager failed to start: [ERR_INVALID_ARG_TYPE] Failed to listen at \\.\pipe\cc-daemon-*-control — control pipe unavailable; exiting
+[2026-07-18T00:57:39.310Z] [supervisor] shutting down (cause=bg_manager_failed, uptime=4s, leases=-1, live_workers=-1)
+[2026-07-18T01:34:18.719Z] [bg] bg settled 35c4a829 (killed)
+[2026-07-18T02:34:38.162Z] [bg] bg settled 5a9556fc (done)
+[2026-07-18T02:34:43.173Z] [supervisor] idle 5s with no clients — exiting
+[2026-07-18T02:34:43.173Z] [supervisor] shutting down (cause=idle_exit, uptime=5828s, leases=0, live_workers=0)
+[2026-07-25T01:14:25.921Z] [supervisor] ─── daemon start ─── version=2.1.214 pid=2276 origin=transient
+[2026-07-25T01:14:27.368Z] [supervisor] auth: no token found, will re-check keychain every 30s
+[2026-07-25T01:14:28.421Z] [supervisor] workers=0
+[2026-07-25T01:14:28.483Z] [bg] bg: control socket bound at \\.\pipe\cc-daemon-*-control
+[2026-07-25T01:14:28.744Z] [bg] bg spawned e63b5faa (slash)
+[2026-07-25T01:14:29.005Z] [bg] bg spawned 5a9556fc (fleet)
+[2026-07-25T01:14:29.008Z] [bg] bg spawned 85ba6543 (spare)
+[2026-07-25T01:14:52.964Z] [bg] bg settled 85ba6543 (killed)
+[2026-07-25T02:15:29.540Z] [bg] bg settled 5a9556fc (done)
+[2026-07-25T02:15:29.751Z] [bg] bg settled e63b5faa (done)
+[2026-07-25T02:15:34.760Z] [supervisor] idle 5s with no clients — exiting
+[2026-07-25T02:15:34.762Z] [supervisor] shutting down (cause=idle_exit, uptime=3669s, leases=0, live_workers=0)

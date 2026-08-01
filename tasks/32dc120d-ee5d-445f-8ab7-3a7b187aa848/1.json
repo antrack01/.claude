@@ -1,0 +1,9 @@
+{
+  "id": "1",
+  "subject": "Iniciar servidor e captura dupla em tempo real",
+  "description": "Ligar cboe_server_v2.py + captura_dupla.py --compare para comparação em tempo real com API original",
+  "activeForm": "Iniciando servidor e captura",
+  "status": "in_progress",
+  "blocks": [],
+  "blockedBy": []
+}

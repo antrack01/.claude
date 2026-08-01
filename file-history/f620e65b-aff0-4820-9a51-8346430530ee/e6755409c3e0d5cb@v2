@@ -1,0 +1,202 @@
+#!/usr/bin/env python3
+"""
+test_sinal.py - P2 + base para R3 (convenção de sinal).
+
+Teste isolado e determinístico de convenção de sinal por campo.
+Para cada (ticker, field), computa em janelas móveis de 30 snapshots:
+  1) sign-agreement % com SINAL ATUAL (sp_direct)
+  2) sign-agreement % com SINAL INVERTIDO (sp_inverted = sp(-nosso, orig))
+  3) Spearman rank-correlation entre orig e nosso (mede relação monotônica
+     independente de escala - se baixo, é structural, não flip)
+
+Classificação final por field:
+  - "aligned":        sp_direct >= 0.80 AND estável (>80% janelas) → mantém sinal
+  - "global_flip":    sp_inverted >= 0.80 AND sp_direct <= 0.20
+                      AND spearman > 0.5  AND estável (>80% janelas)
+                      → NEGAR sinal (aplicar flip)
+  - "structural":     nenhum dos dois - zero-cross difere estruturalmente,
+                      não é flip (precisa fix de fórmula, não trocar sinal)
+
+Read-only. Não altera o servidor.
+Saída: tools/_sign_test_<date>.json
+
+USO:
+    python tools/test_sinal.py 2026-07-24
+"""
+from __future__ import annotations
+import argparse
+import json
+from collections import defaultdict
+from pathlib import Path
+
+import numpy as np
+from scipy.stats import spearmanr
+
+TOOLS = Path(r"D:\SPECT\RTI-Local\novo-servidor\tools")
+PAIR_FILE = TOOLS / "_paired.jsonl"
+
+WINDOW = 30            # janela móvel
+STABLE_FRAC = 0.80     # >=80% das janelas concordam
+SP_ALIGNED = 0.80      # sp para aligned
+SP_FLIPPED = 0.80      # sp mínimo após inversão para considerar flip
+SP_DIRECT_MAX = 0.20   # sp_direct máximo para considerar flip
+SPEARMAN_MIN = 0.50    # spearman mínimo para ser flip (se <, é structural)
+
+# Campos a analisar (todos os orderflow escalares comparáveis)
+CAMPOS = [
+    "zgr", "ogr", "zcvr", "ocvr",
+    "zvanna", "ovanna", "zcharm", "ocharm",
+    "agg_dex", "agg_call_dex", "agg_put_dex",
+    "net_dex", "net_call_dex", "net_put_dex",
+    "gexoflow", "dexoflow", "cvroflow",
+    "one_agg_dex", "one_agg_call_dex", "one_agg_put_dex",
+    "one_net_dex", "one_net_call_dex", "one_net_put_dex",
+    "one_gexoflow", "one_dexoflow", "one_cvroflow",
+    "o_mlgamma", "o_msgamma", "z_mlgamma", "z_msgamma",
+    "zero_mcall", "zero_mput", "one_mcall", "one_mput",
+]
+
+
+def load_pairs(date: str) -> defaultdict:
+    """Retorna dict ticker -> field -> lista sorted de (orig, nosso)."""
+    data = defaultdict(lambda: defaultdict(list))
+    with open(PAIR_FILE, "r", encoding="utf-8") as fh:
+        for line in fh:
+            r = json.loads(line)
+            if r["date"] != date:
+                continue
+            data[r["ticker"]][r["field"]].append(
+                (float(r["orig"]), float(r["nosso"]))
+            )
+    # ordenar por timestamp implícito (a ordem do jsonl já é temporal)
+    # Os pares foram escritos em ordem crescente de ts_orig no pair_captures.py
+    return data
+
+
+def rolling_sp(o: np.ndarray, n: np.ndarray, window: int = WINDOW) -> list[float]:
+    """Sign-agreement % em janelas móveis."""
+    sps = []
+    for i in range(0, len(o) - window + 1):
+        o_w = o[i : i + window]
+        n_w = n[i : i + window]
+        valid = (np.abs(o_w) > 1e-3) & (np.abs(n_w) > 1e-3)
+        if valid.sum() >= 5:
+            sps.append(float(np.mean(np.sign(o_w[valid]) == np.sign(n_w[valid]))))
+    return sps
+
+
+def analyze_field(o: np.ndarray, n: np.ndarray) -> dict:
+    """Retorna classificação de sinal para um par ordenado temporalmente."""
+    mask = (np.abs(o) > 1e-3) & (np.abs(n) > 1e-3)
+    o, n = o[mask], n[mask]
+    if len(o) < 10:
+        return {"n": int(len(o)), "verdict": "insufficient"}
+
+    # Spearman global
+    sr = spearmanr(o, n)
+    spearman = float(sr.correlation) if sr.correlation == sr.correlation else float("nan")
+
+    # sp global direto e invertido
+    sp_direct = float(np.mean(np.sign(o) == np.sign(n)))
+    sp_inverted = float(np.mean(np.sign(o) != np.sign(n)))  # = 1 - sp_direct
+
+    # rolling windows
+    rsp_direct = rolling_sp(o, n)
+    rsp_inverted = rolling_sp(o, -n)
+    stable_direct_frac = float(np.mean([s >= SP_ALIGNED for s in rsp_direct])) if rsp_direct else 0.0
+    stable_inverted = float(np.mean([s >= SP_FLIPPED for s in rsp_inverted])) if rsp_inverted else 0.0
+
+    # Classificação
+    if sp_direct >= SP_ALIGNED and stable_direct_frac >= STABLE_FRAC:
+        verdict = "aligned"
+        rationale = "sinal atual já bate com a API em >=80% dos snaps e >=80% das janelas"
+    elif (
+        sp_inverted >= SP_FLIPPED
+        and sp_direct <= SP_DIRECT_MAX
+        and spearman > SPEARMAN_MIN
+        and stable_inverted >= STABLE_FRAC
+    ):
+        verdict = "global_flip"
+        rationale = (
+            f"inverter sinal: sp_inverted={sp_inverted:.2f} >= {SP_FLIPPED}, "
+            f"sp_direct={sp_direct:.2f} <= {SP_DIRECT_MAX}, "
+            f"spearman={spearman:.2f} > {SPEARMAN_MIN}, "
+            f"estável={stable_inverted:.2f} >= {STABLE_FRAC}"
+        )
+    else:
+        verdict = "structural"
+        rationale = (
+            f"sp_direct={sp_direct:.2f} sp_inverted={sp_inverted:.2f} "
+            f"spearman={spearman:.2f} stable_direct_frac={stable_direct_frac:.2f} "
+            f"stable_inverted={stable_inverted:.2f} - "
+        )
+        if spearman <= SPEARMAN_MIN:
+            rationale += "zero-cross estrutural difere (spearman baixo)"
+        elif stable_direct_frac < STABLE_FRAC and stable_inverted < STABLE_FRAC:
+            rationale += "instável em ambas as convenções"
+        else:
+            rationale += "não é flip simples"
+
+    return {
+        "n": int(len(o)),
+        "verdict": verdict,
+        "rationale": rationale,
+        "sp_direct": sp_direct,
+        "sp_inverted": sp_inverted,
+        "spearman": spearman,
+        "stable_direct_frac_frac": stable_direct_frac,
+        "stable_inverted_frac": stable_inverted,
+    }
+
+
+def main(argv=None):
+    ap = argparse.ArgumentParser(description="Teste isolado de sinal por campo (P2/R3)")
+    ap.add_argument("date", help="YYYY-MM-DD")
+    args = ap.parse_args(argv)
+
+    data = load_pairs(args.date)
+    if not data:
+        print(f"Nenhum par encontrado para {args.date} em {PAIR_FILE}")
+        return
+
+    print(f"\n=== Teste de Sinal - {args.date} ===\n")
+    print(f"(janela={WINDOW}, stable_frac={STABLE_FRAC}, "
+          f"sp_aligned={SP_ALIGNED}, sp_flipped={SP_FLIPPED}, "
+          f"spearman_min={SPEARMAN_MIN})")
+    print(f"\n{'campo':20s} {'n':5s} {'veredito':13s} {'sp_dir':6s} {'sp_inv':6s} "
+          f"{'spear':6s} {'stdir':6s} {'stinv':6s} rationale")
+    print("-" * 120)
+
+    table_json = {"date": args.date, "ticker": {}, "params": {
+        "window": WINDOW, "stable_frac": STABLE_FRAC,
+        "sp_aligned": SP_ALIGNED, "sp_flipped": SP_FLIPPED,
+        "spearman_min": SPEARMAN_MIN,
+    }}
+
+    for ticker in sorted(data.keys()):
+        table_json["ticker"][ticker] = {}
+        print(f"\n--- {ticker} ---")
+        for field in CAMPOS:
+            pairs = data[ticker].get(field)
+            if not pairs or len(pairs) < 10:
+                continue
+            o = np.array([p[0] for p in pairs])
+            n = np.array([p[1] for p in pairs])
+            res = analyze_field(o, n)
+            table_json["ticker"][ticker][field] = res
+            sd = f"{res['sp_direct']:.2f}" if res.get('sp_direct') is not None else "-"
+            si = f"{res['sp_inverted']:.2f}" if res.get('sp_inverted') is not None else "-"
+            sr = f"{res['spearman']:.2f}" if res.get('spearman') == res.get('spearman') else "-"
+            sdd = f"{res.get('stable_direct_frac', 0):.2f}" if 'stable_direct_frac' in res else "-"
+            sinv = f"{res.get('stable_inverted', 0):.2f}" if 'stable_inverted' in res else "-"
+            print(f"{field:20s} {res['n']:5d} {res['verdict']:13s} {sd:6s} {si:6s} "
+                  f"{sr:6s} {sdd:6s} {sinv:6s} {res.get('rationale','')[:60]}")
+
+    out = TOOLS / f"_sign_test_{args.date}.json"
+    with open(out, "w", encoding="utf-8") as fh:
+        json.dump(table_json, fh, indent=2)
+    print(f"\nResultado salvo em: {out}")
+
+
+if __name__ == "__main__":
+    main()

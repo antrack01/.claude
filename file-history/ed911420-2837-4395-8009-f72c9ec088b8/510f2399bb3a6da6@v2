@@ -1,0 +1,234 @@
+---
+name: sessao-21jul2026
+description: 21/Jul/2026 — Sessão completa: correções, imbalance flows, novos endpoints, validação em tempo real
+metadata:
+  type: session
+  date: 2026-07-21
+---
+
+# Sessão 21/Jul/2026 — Implementação e Correções
+
+## Duração: 10:01 — 11:59 BRT (mercado abriu 10:30)
+## Projeto: `cboe_server_v2.py` — Novo servidor substituto API GexBot
+
+---
+
+## 1. RESUMO DAS IMPLEMENTAÇÕES
+
+| Item | Status | Descrição |
+|------|--------|-----------|
+| GEX = Γ × OI × S × 0.01 | ✅ Validado | Confirmado via captures GexBot (16/Jul) |
+| VEX = φ(d₁) × d₂ (IV collapse) | ✅ Validado | Confirmado via captures GexBot |
+| CEX = -γ × d₂ / (2√T) | ✅ Mantido | Já estava correto |
+| NQ não copia flow/greeks do QQQ | ✅ Corrigido | Antes: zvanna NQ = QQQ (-26k). Depois: NQ zvanna = 0 |
+| net_dex volume-based (fallback) | ✅ Corrigido | Antes: 285M (dealer seed). Depois: volume-based (~14k QQQ) |
+| scale_levels_to_nq: DEX 8.23× | ✅ Corrigido | Antes: net_dex NQ = QQQ. Depois: NQ = QQQ × 8.23 |
+| zgr não-zero no 2° ciclo | ✅ Funcionando | zgr=68-140 após 2 ciclos |
+| gexoflow imbalance-based | ✅ Funcionando | gexoflow=280k via volume delta + classificação bid/ask |
+| greeks_majors endpoint | ✅ Novo | delta/gamma/vanna/charm por período |
+| chain_levels endpoint | ✅ Novo | top 5 strikes positivos/negativos |
+| Captura dupla | ✅ Rodando | Compara nosso servidor vs API original a cada 60s |
+
+---
+
+## 2. FÓRMULAS — Estado Final
+
+### 2.1 GEX (Gamma Exposure)
+```
+GEX = gamma_BS × OI × S × 0.01
+gamma_BS = φ(d₁) / (S × σ × √T)
+
+Portanto: GEX = φ(d₁) × OI / (σ × √T) × 0.01
+```
+- **Confirmado via captures**: strike 29504.76, gamma=0.000156, OI=16499, S=29589.42
+- GEX = 0.000156 × 16499 × 29589.42 × 0.01 = -759.41 ✅
+- **Antes**: 0.000156 × 16499 = 2.57 (faltava × S × 0.01)
+
+### 2.2 VEX (Vanna Exposure — IV Collapse)
+```
+VEX = φ(d₁) × d₂
+```
+- Representa colapso do IV a zero (diferente da vanna BS padrão que é φ(d₁)×d₂/σ)
+- **Antes**: -φ(d₁) × d₂ / σ (1-vol-point increase)
+- **Depois**: φ(d₁) × d₂ (IV collapse — GexBot)
+
+### 2.3 CEX (Charm Exposure)
+```
+CEX = -γ × d₂ / (2 × √T)
+```
+- Mantido inalterado (já validado)
+
+### 2.4 GEX Scaling NQ
+```
+DEX_ratio = 0.2 × ratio = 0.2 × 41.155 = 8.231
+GEX_ratio = ratio = 41.155
+```
+- DEX fields (net_dex, agg_dex, etc.) multiplicados por 8.231
+- GEX fields (net_gex_vol, state_net_gex_vol) multiplicados por 41.155
+- PRICE fields (zero_gamma, z_mlgamma, etc.) multiplicados por 41.155
+
+### 2.5 gexoflow Imbalance-Based
+```
+gexoflow = Σ(call_γ × vol_imb × S × 0.01) - Σ(put_γ × vol_imb × S × 0.01)
+dexoflow = Σ(call_δ × vol_imb × 100) + Σ(put_δ × vol_imb × 100)
+
+onde vol_imb = side × vol_delta × confidence
+side = +1 (bull) se last ≥ ask - edge
+       -1 (bear) se last ≤ bid + edge
+       +1 (bull, low conf) se last > midpoint
+       -1 (bear, low conf) se last < midpoint
+```
+- Usa dados CBOE brutos (df_raw), NÃO a chain preparada (df_0dte)
+- Primeiro ciclo: seed do estado (_prev_stk populado)
+- Segundo ciclo: compara volume atual vs anterior → vol_delta
+- 3.266 contratos com delta de volume em 10s (em média)
+
+---
+
+## 3. BUGS CORRIGIDOS
+
+### 3.1 net_dex = 285M (FlowImpliedDealerStore)
+- **Causa**: `calc_net_dex` incluía TODOS os contratos seeded com ±OI
+- 12.094 contratos × OI médio ~5.000 × delta 0.5 × 100 = ~3B
+- **Fixa**: Volume-based DEX sempre ativo. Dealer store desligado (monitoramento apenas)
+
+### 3.2 NQ = QQQ (valores idênticos)
+- **Causa**: `flow_nq = dict(_qqq_cache["flow"])` — cópia direta do QQQ
+- **Impacto**: zvanna, zcharm, zgr, gexoflow do NQ eram cópias do QQQ
+- **Fixa**: NQ flow/greeks zerados (NQ não tem chain própria)
+
+### 3.3 net_dex NQ = net_dex QQQ (sem escala)
+- **Causa**: `scale_levels_to_nq` não incluía DEX/GEX fields
+- **Fixa**: Adicionado DEX_FIELDS (dex_ratio=8.23) e GEX_FIELDS (ratio=41.155)
+
+### 3.4 gexoflow/dexoflow = 0 (imbalance não funcionava)
+- **Causa 1**: `_calc_imbalance_gexoflow` usava `df_0dte` que não tem bid/ask/volume
+- **Fixa**: Mudado para usar `df_raw` (dados CBOE brutos)
+- **Causa 2**: `update()` retornava _ZERO antes de chegar no código imbalance
+- **Fixa**: Seed do _prev_stk no primeiro ciclo
+- **Causa 3**: Nomes dos campos no dicionário de retorno: "z_gexoflow" em vez de "gexoflow"
+- **Fixa**: Corrigido para "gexoflow", "dexoflow", "one_gexoflow", "one_dexoflow"
+
+### 3.5 CSV com dados antigos no restart
+- **Causa**: Servidor pré-carrega do CSV, que tinha net_dex=285M do ciclo anterior
+- **Fixa**: Limpeza dos CSVs antes do restart (backup + header only)
+
+---
+
+## 4. NOVOS ENDPOINTS
+
+### 4.1 greeks_majors
+```
+Formato: id, timestamp, datetime, date, ticker, greek_type, period, spot,
+          major_positive, major_negative
+Extraído de: greeks_strikes (já calculado)
+Tipos: delta, gamma, vanna, charm
+Períodos: zero (0DTE), full (all-DTE)
+```
+
+### 4.2 chain_levels
+```
+Formato: id, timestamp, datetime, date, ticker, chain_type, period, spot,
+          pos1-5, neg1-5
+Extraído de: chain_strikes (strikes_json → top 5 por net_gex_oi)
+Tipos: classic, state
+Períodos: zero, full
+```
+
+---
+
+## 5. ARQUITETURA ATUAL DO SERVIDOR
+
+### Ciclo de Cálculo (60s)
+```
+1. fetch_cboe_chain("QQQ") → df_raw_qqq (12.094 linhas, spot)
+2. prepare_chain(df_raw_qqq, spot) → df_qqq (6.047 combinações strike×exp)
+3. calc_dex_levels(df_qqq, spot) → dex_0dte (volume-based)
+4. calc_gex_levels(df_qqq, spot) → levels_z (gamma levels)
+5. calc_overnight_levels(df_qqq, spot) → levels_o
+6. FlowCalculator.update(df_qqq, spot, df_raw_qqq) → flows (zgr, gexoflow, etc.)
+7. calc_second_order_greeks(df_qqq, spot) → greeks (zvanna, zcharm)
+8. build_chain_strikes → chain_strikes QQQ
+9. build_greeks_strikes → greeks_strikes QQQ
+10. build_greeks_majors, build_chain_levels → novos endpoints
+11. scale_levels_to_nq → levels_nq + chain_strikes NQ
+12. write_csv + update_dataset → persistência
+```
+
+### Dataset em Memória
+```
+dataset = {
+  "orderflow":       [...]  (52 campos, max 1000 records)
+  "classic_majors":  [...]  (zero + full)
+  "state_majors":    [...]  (zero + full)
+  "chain_strikes":   [...]  (classic/state × zero/full)
+  "greeks_strikes":  [...]  (delta/gamma/vanna/charm × zero)
+  "greeks_majors":   [...]  (NOVO)
+  "chain_levels":    [...]  (NOVO)
+}
+```
+
+---
+
+## 6. ESTADO DO MERCADO (11:59 BRT)
+
+| Ticker | Nosso Servidor | API Original |
+|--------|---------------|--------------|
+| QQQ spot | 706.19 | — |
+| QQQ zgr | 68.05 | — |
+| QQQ gexoflow | 280.486 | — |
+| QQQ net_dex | -55.189 | — |
+| QQQ net_gex_vol | -30.000 | — |
+| NQ spot | 29.045 | 29.235 |
+| NQ zgr | 0 (zerado) | 969 |
+| NQ gexoflow | 0 (zerado) | 1.14 |
+| NQ net_dex | -454k (escalado) | -429 |
+
+---
+
+## 7. PENDÊNCIAS
+
+### Críticas
+1. **dexoflow=16M** — Escala incorreta. Precisa de fator de redução (vol_imb × delta × 100 produz valores enormes)
+2. **NQ sem chain própria** — Flow/greeks zerados. Precisaria de feed NQ separado
+3. **dealer flow-implied desligado** — Valores instáveis. Seed de OI produz absurdo
+
+### Menores
+4. **gexoflow/dexoflow muito grande** vs API original (280k vs 1-2) — Diferença de escala
+5. **zgr=0 no primeiro ciclo** — Comportamento esperado, mas confuso
+6. **Refresh 60s** — API original usa 5s. Flows seriam mais granulares com 5s
+7. **Captura script não inclui greeks_majors/chain_levels** — Pendente de atualização
+
+---
+
+## 8. ARQUIVOS ALTERADOS
+
+### cboe_server_v2.py (3053 → ~3400 linhas)
+- `calc_net_dex` — Filtro confidence_weight > 0 + fallback ATM
+- `_calc_net_dex_fallback` — Nova (substitui fallback com filtro ±5%)
+- `scale_levels_to_nq` — Adicionado DEX_FIELDS e GEX_FIELDS
+- `FlowCalculator.update` — Aceita df_raw, chama imbalance
+- `FlowCalculator.reset` — Adicionado _prev_stk
+- `_classify_stk_side` — Nova (classificação bid/ask/last)
+- `_calc_imbalance_gexoflow` — Nova (imbalance-based GEX flow)
+- `_calc_imbalance_dexoflow` — Nova (imbalance-based DEX flow)
+- `build_greeks_majors` — Nova
+- `build_chain_levels` — Nova
+- `update_dataset` — Aceita gm_data, cl_data
+- Dataset init — Adicionado "greeks_majors", "chain_levels"
+
+### captura_dupla.py (novo)
+- Script de captura simultânea API original + nosso servidor
+- Modo --compare: comparação inline campo a campo
+- Poll incremental com since_ts
+- Extração rápida de orderflow de JSONs gigantes
+
+---
+
+## 9. REFERÊNCIAS
+- [[sessao-20jul2026-parte3]] — Correções GEX/VEX/CEX
+- [[sessao-20jul2026-parte2]] — Análise de captures
+- [[projeto-novo-servidor]] — Visão geral do projeto
+- `D:\SPECT\RTI-Local\novo-servidor\cboe_server_v2.py`
+- `D:\SPECT\GBX-ORIGIN-V3\proxy_dumps\captures\`
+- `D:\SPECT\ANÁLISES\ANALISE GAMMA\Niveis Gamma\Gamma V C\gamma-vanna-charm-main`

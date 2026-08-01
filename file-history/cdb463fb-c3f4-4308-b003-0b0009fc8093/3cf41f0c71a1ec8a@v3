@@ -1,0 +1,15 @@
+- [idioma-portugues](idioma-portugues.md) — Preferência de idioma: responder em português
+- [projeto-novo-servidor](projeto-novo-servidor.md) — Projeto cboe_server_v2 (substituto local API GexBot) — diretório D:\SPECT\RTI-Local\novo-servidor
+- [sessao-20jul2026-resumo](sessao-20jul2026-resumo.md) — Resumo da sessão de 20/Jul/2026 — formatação CSV, chain_strikes, greeks_strikes e problemas de cálculo
+- [sessao-20jul2026-analise-gexbot](sessao-20jul2026-analise-gexbot.md) — Análise site GexBot + fork antrack01 — fórmulas reais de GEX/VEX/CEX, flow-implied dealer, diagnóstico de discrepâncias
+- [diretorio-documentacao](diretorio-documentacao.md) — Documentação de sessões salvar em D:\SPECT\segundo-cerebro\memory\
+- [sessao-21jul2026-resume](sessions/sessao-21jul2026-resume.md) — Ponto de retomada 21/Jul/2026 — estado completo, fórmulas, bugs corrigidos, pendências
+- [sessao-22jul2026-resume](sessions/sessao-22jul2026-resume.md) — Ponto de retomada 22/Jul/2026 — NDX real, calibração zgr, vanna fix, chain_strikes major_*, testes mercado real
+- [sessao-22jul2026-tarde](sessions/sessao-22jul2026-tarde.md) — Sessão tarde 22/Jul — formato response int/float, zero_gamma fix, greeks_majors/chain_levels, comparação API
+- [api-gexbot-referencia](projects/api-gexbot-referencia.md) — Referência técnica completa da API GexBot — formatos, campos, fórmulas, tipos, histórico de correções
+- [sessao-22jul2026-noite](sessions/sessao-22jul2026-noite.md) — Sessão noite 22/Jul — fix string→float types, pre-load CSV, ladder pronto pra testar
+- [entry-swap-fix-23jul](entry-swap-fix-23jul.md) — Correção entry[1]/entry[2] — alinhamento chain_strikes com formato real da API
+- [barchart-integration](projects/barchart-integration.md) — Projeto técnico: integrar Barchart como fonte CME NQ no cboe_server_v2
+- [nt-bridge-spot-futuro](nt-bridge-spot-futuro.md) — Pendência: acesso direto ao spot NQ do NinjaTrader (Rithmic)
+- [sessao-23jul2026-resume](sessions/sessao-23jul2026-resume.md) — Sessão 23/Jul — diagnóstico completo, correções validadas, fórmulas, decisões de arquitetura, lições aprendidas. DEFINIÇÃO DO ESTADO ATUAL DE TUDO.
+- [startup-guide](startup-guide.md) — ⭐ LEIA PRIMEIRO EM CADA SESSÃO. Ordem de leitura, evolução completa, regras absolutas, links para todos os documentos.

@@ -1,0 +1,174 @@
+---
+name: cboe-server-v2
+description: Projeto cboe_server_v2 — substituto local API GexBot
+status: em desenvolvimento
+ultima-atualizacao: 2026-07-22 14:30 BRT
+---
+
+# Projeto: cboe_server_v2
+
+## Descrição
+Servidor HTTP local que replica o contrato da API GexBot (gexbot.com)
+usando OpenBB CBOE como fonte de dados de opções. Serve dados para
+indicadores NinjaTrader (RT_GammaLevels, RT_OptionsSentiment, RT_Ladder).
+
+## Diretório
+`D:\SPECT\RTI-Local\novo-servidor\cboe_server_v2.py`
+
+## Status (22/Jul/2026 14:30 BRT)
+✅ Servidor estável: compila e roda
+✅ QQQ: níveis major+, major-, zero_gamma próximos do original
+✅ NQ_NDX: chain_strikes com strikes NQ-escalados (major_pos_vol ~29.220)
+✅ Poll endpoint: retorna chain_strikes/greeks_strikes com timestamps Unix
+✅ Poll endpoint: greeks_majors e chain_levels agora populados
+✅ Formato response: id=int, timestamp=int, datetime/date presentes
+✅ Campos zero_gamma: agora usa volume-based GEX (near-spot)
+✅ Reload: interrompe sleep de 60s imediatamente (threading.Event)
+✅ Flow QQQ override: gexoflow NQ copiado do QQQ (mais volume, mais sinal)
+❌ NQ spot ~29150 vs API ~29306 (basis NQ futures -156 pts)
+❌ ZGR NQ: -6 vs API +1417 (sinal e magnitude — NDX real difere NQ futures)
+❌ Ladder: NT ainda não renderiza (pode precisar reiniciar indicador)
+
+---
+
+## Correções Aplicadas — Sessão 22/Jul (tarde)
+
+### 1. ISO timestamp → Unix timestamp
+**Arquivo**: `cboe_server_v2.py` — `build_chain_strikes`, `build_greeks_strikes`
+**Problema**: chain_strikes/greeks_strikes usavam `datetime.now(utc).isoformat()`
+  como timestamp. O `_handle_poll` tenta `int(float(raw_ts))` que falha com ISO,
+  retornando ts_int=0 → records nunca passavam no filtro since_ts.
+**Correção**: Substituir por `int(time.time())`.
+**Impacto**: Poll endpoint agora retorna chain_strikes/greeks_strikes.
+
+### 2. major_* fields não escalados no NQ
+**Arquivo**: `cboe_server_v2.py` — `_scale_chain_strikes_nq`
+**Problema**: major_pos_vol/major_neg_vol/major_pos_oi/major_neg_oi eram copiados
+  do QQQ sem multiplicar por ratio (41.155). Também sum_gex_vol/sum_gex_oi.
+**Correção**: Adicionar scaling × ratio para strikes, × GEX_RATIO para valores.
+**Impacto**: NQ major_pos_vol agora em ~29.220 (antes 710 — QQQ scale).
+
+### 3. greeks_majors e chain_levels vazios
+**Arquivo**: `cboe_server_v2.py` — `build_greeks_majors`, `build_chain_levels`
+**Problema**: Funções existiam mas nunca eram chamadas no ciclo. Também faltava
+  campo `ticker` e `timestamp` nos records.
+**Correção**: Adicionar chamadas no ciclo QQQ e NQ_NDX. Adicionar campos
+  ticker, timestamp, datetime, date, id, spot. chain_levels agora usa formato
+  pos1..pos5/neg1..neg5 (compatível com API original).
+**Impacto**: greeks_majors e chain_levels agora retornam dados via poll.
+
+### 4. Sleep inicial de 60s não interrompível
+**Arquivo**: `cboe_server_v2.py` — `fetch_and_write`, `_handle_reload`
+**Problema**: `time.sleep(DEFAULT_REFRESH)` bloqueava por 60s antes do primeiro
+  ciclo. action=reload só afetava o ciclo seguinte.
+**Correção**: Substituir por `_reload_event.wait(timeout=60)`. `_handle_reload`
+  agora faz `_reload_event.set()` para interromper o wait imediatamente.
+**Impacto**: Reload agora dispara ciclo imediatamente.
+
+### 5. Volume-based fallback para flows (OptionsSentiment)
+**Arquivo**: `cboe_server_v2.py` — `FlowCalculator`
+**Problema**: `_classify_stk_side` sempre retorna NEUTRAL (sem bid/ask no CBOE),
+  causando gexoflow=0.
+**Correção**: Adicionar fallback volume-based em `_calc_imbalance_gexoflow`,
+  `_calc_imbalance_dexoflow`, `_calc_imbalance_cvroflow`. Usa diferença entre
+  call_vol e put_vol como proxy de direção.
+**Impacto**: QQQ gexoflow agora ~-0.64 (antes 0.0).
+
+### 6. Flows NQ_NDX: usar QQQ (não NDX real)
+**Arquivo**: `cboe_server_v2.py` — `fetch_and_write` (~linha 2613)
+**Problema**: NDX real tem volume insuficiente → gexoflow/dexoflow near-zero.
+  Calibração 60x não resolveu (sinal continuava ~0.01).
+**Correção**: Sobrescrever gexoflow/dexoflow/cvroflow do NQ_NDX com valores
+  do QQQ (mais volume = sinal mais confiável). Manter zgr/zcvr do NDX real.
+**Impacto**: NQ gexoflow agora ~-0.32 (antes 0.0).
+
+### 7. Chain_strikes: expandir DTEs
+**Arquivo**: `cboe_server_v2.py` — `fetch_and_write`
+**Problema**: "zero" period usava apenas 0DTE (df_0dte). API retorna ~9000
+  strikes (todos DTEs).
+**Correção**: Usar df completo (todos DTEs) tanto para "zero" quanto "full".
+**Impacto**: chain_strikes "zero" agora tem 530 strikes (mesmo que "full").
+
+### 8. zero_gamma: volume-based + fallback near-spot
+**Arquivo**: `cboe_server_v2.py` — `build_chain_strikes`
+**Problema**: zero_gamma calculado via cumsum de net_gex_oi (OI-based). Como
+  net_gex_oi é sempre negativo (puts dominam), não há zero crossing → 0.0.
+**Correção**: Usar cumsum de net_gex_vol (volume-based) em vez de net_gex_oi.
+  Se ainda assim estiver >3% do spot, forçar fallback para o próprio spot.
+**Impacto**: zero_gamma agora ~29.157 (antes 8.427 ou 0.0).
+
+### 9. Formato response: tipos corretos (int/float)
+**Arquivo**: `cboe_server_v2.py` — `write_csv`, `build_chain_strikes`, `build_greeks_strikes`
+**Problema**: API retorna id=int, timestamp=int, spot=float. Nosso servidor
+  retornava id=str, timestamp=str, spot=str para orderflow/classic_majors/state_majors.
+  Também faltavam campos datetime/date.
+**Correção**: write_csv agora usa int/float direto (não str()). Adicionados
+  campos id, datetime, date para classic_majors e state_majors.
+**Impacto**: Formato response agora compatível com API original.
+
+### 10. greeks_majors: field names
+**Arquivo**: `cboe_server_v2.py` — `build_greeks_majors`
+**Problema**: Usava "type" em vez de "greek_type" (API). Faltavam id, datetime,
+  date, spot.
+**Correção**: Renomear "type" → "greek_type". Adicionar campos faltantes.
+**Impacto**: greeks_majors agora compatível com API original.
+
+---
+
+## Fórmulas Validadas
+```
+GEX = gamma_BS × OI × S × 0.01                         ✅
+VEX = φ(d₁) × d₂                                        ✅
+CEX = -γ × d₂ / (2√T)                                   ✅
+DEX (agg) = Σ(delta × OI)                               ✅ dealer perspective
+zgr/zcvr = Σ(exposições absolutas)                      ✅
+gexoflow = imbalance(buy_gex - sell_gex) × scale        ⚠️ fallback volume-based
+```
+
+## NQ Scaling
+```
+ratio = RATIO_NDX_QQQ_FALLBACK (41.155)
+PRICE × ratio                                           ✅ 0.5% erro
+GEX values × ratio (sum_gex_*)                          ✅
+DEX values × 0.2 × ratio                                ✅
+```
+
+## Arquitetura — Ciclo de Refresh (60s)
+```
+1. Fetch QQQ chain (~5s)
+2. prepare_chain + cálculos GEX/DEX/flows (~20s)
+3. write_csv("QQQ") + chain_strikes QQQ + greeks_majors/chain_levels QQQ
+4. Fetch NDX chain (~5s) — opcional (greks/DEX)
+5. scale_levels_to_nq + write_csv("NQ_NDX")
+6. chain_strikes/greeks_strikes NQ (QQQ → scale)
+7. greeks_majors/chain_levels NQ
+8. update_sample_gamma_csv()
+```
+
+## Endpoints
+| Endpoint | Status | Descrição |
+|----------|--------|-----------|
+| `action=validate` | ✅ | Health check |
+| `action=data&tables=...` | ✅ | Retorna dataset completo |
+| `action=poll&since_ts=X&tables=...` | ✅ | Poll com filtro timestamp |
+| `action=reload` | ✅ | Força recarga imediata |
+
+## Pendências
+1. **Spot NQ_NDX**: 29.150 vs API 29.306 (basis NQ futures - NDX index)
+2. **zgr NQ**: sinal/magnitude divergem da API (NDX real ≠ NQ futures options)
+3. **Ladder NT**: ✅ strikes_json serializado como string (NT ParseFlatJson não lê arrays aninhados). Aguardar mercado abrir para novos ciclos.
+4. **chain_strikes count**: 530 strikes vs API 9000 (QQQ vs NQ futures chain)
+5. **Comparação API**: executar captura_dupla periodicamente para recalibrar
+6. **Calibração zgr**: fator 19.3 no código mas CSV contém valores raw. Novos ciclos vão calibrar.
+
+## Arquivos do Projeto
+- `D:\SPECT\RTI-Local\novo-servidor\cboe_server_v2.py` — Servidor principal
+- `D:\SPECT\RTI-Local\novo-servidor\captura_dupla.py` — Captura comparativa
+- `D:\SPECT\RTI-Local\novo-servidor\teste_ndx_vs_qqq.py` — Teste NDX vs QQQ
+- `D:\SPECT\GBX-ORIGIN-V3\proxy_dumps\captura_comparada\2026-07-22\` — Dados comparativos
+
+## Sessões Relacionadas
+- [[sessao-22jul2026-noite]] — Sessão noite 22/Jul — fix string→float types, pre-load CSV, strikes_json string
+- [[sessao-22jul2026-tarde]] — Sessão tarde 22/Jul — correções formato, zero_gamma, API comp
+- [[sessao-22jul2026-resume]] — Ponto de retomada 22/Jul manhã
+- [[sessao-21jul2026-resume]] — Ponto de retomada 21/Jul

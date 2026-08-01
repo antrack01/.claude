@@ -1,0 +1,9 @@
+{
+  "id": "3",
+  "subject": "Testar comparacao NQ vs API original apos correcao",
+  "description": "Rodar captura dupla --compare para validar que NDX real aproxima dos valores da API original",
+  "activeForm": "Testando comparacao NQ vs API",
+  "status": "pending",
+  "blocks": [],
+  "blockedBy": []
+}

@@ -1,0 +1,641 @@
+#!/usr/bin/env python3
+# -*- coding: utf-8 -*-
+"""
+consolidate_api_data_v6.py
+===========================================================================
+ETL de consolidação para capturas da API GEXBot / indicator-api local
+(134.209.228.88:8080) usadas pelo projeto SPECT.
+
+OBJETIVO DESTA VERSÃO (v6)
+---------------------------------------------------------------------------
+v4 (consolidado_api_data.txt) e v5 (consolidate_api_data_v5.py) filtram
+cada tabela por uma lista FIXA de colunas conhecidas (ORDERFLOW_COLUMNS,
+CLASSIC_COLUMNS, etc.). Isso é um viés: qualquer campo novo que a API
+retornar (ex.: novos campos dos indicadores RT_GammaLevels_V3 /
+RT_OptionsSentiment_V3, como long/short gamma strike, major +/- vol/oi,
+pivot level, net gamma) seria SILENCIOSAMENTE DESCARTADO antes mesmo de
+sabermos que ele existe.
+
+A v6 inverte a lógica:
+  1. NUNCA descarta campos. Todas as colunas encontradas em cada tabela
+     são preservadas (schema é inferido dinamicamente, por união de todas
+     as chaves vistas).
+  2. Os schemas antigos (REFERENCE_SCHEMAS) são mantidos só para DETECÇÃO
+     DE DRIFT (o que é novo / o que sumiu), nunca para filtrar.
+  3. Descoberta de tabelas também é dinâmica: qualquer lista de dicts (ou
+     dict único) dentro do payload é tratada como uma tabela candidata,
+     não só os 6 nomes conhecidos (orderflow/classic_majors/state_majors/
+     strikes/chain_levels/greeks_majors).
+  4. Toda captura original é copiada, intacta, para um archive imutável
+     (raw_archive/) ANTES de qualquer parsing. Se a lógica de ETL tiver
+     bug, os originais continuam lá para reprocessar do zero.
+  5. Camada "raw_all" (append-only, sem dedup, sem descarte de duplicata
+     exata) coexiste com a camada "clean" (deduplicada, pronta para
+     análise). Nada é perdido silenciosamente.
+  6. Linhas sem timestamp utilizável vão para quarantine/, nunca ficam
+     misturadas nem são descartadas.
+  7. Relatório de schema (JSON) ao final de cada execução, com colunas
+     novas, colunas que sumiram, e contagem de linhas por tabela/arquivo.
+
+Este script é o "modelador": ele não decide o que é a verdade sobre o
+schema da API, ele REGISTRA o que a API de fato mandou.
+===========================================================================
+"""
+
+import json
+import os
+import glob
+import shutil
+import argparse
+import logging
+import sys
+from datetime import datetime, timezone
+from urllib.parse import urlparse, parse_qs
+from collections import defaultdict
+
+import pandas as pd
+
+# ============================================================
+# 0. Logging (console + arquivo)
+# ============================================================
+
+def setup_logging(log_dir: str) -> logging.Logger:
+    os.makedirs(log_dir, exist_ok=True)
+    log_path = os.path.join(log_dir, f"consolidate_v6_{datetime.now().strftime('%Y%m%d')}.log")
+
+    lg = logging.getLogger("consolidate_v6")
+    lg.setLevel(logging.DEBUG)
+    lg.handlers.clear()
+
+    fmt = logging.Formatter('%(asctime)s - %(levelname)s - %(message)s')
+
+    fh = logging.FileHandler(log_path, encoding='utf-8')
+    fh.setFormatter(fmt)
+    fh.setLevel(logging.DEBUG)
+
+    sh = logging.StreamHandler(sys.stdout)
+    sh.setFormatter(fmt)
+    sh.setLevel(logging.INFO)
+
+    lg.addHandler(fh)
+    lg.addHandler(sh)
+    return lg
+
+
+logger = logging.getLogger("consolidate_v6")  # reconfigurado em main()
+
+# ============================================================
+# 1. Schemas de REFERÊNCIA -- usados só para relatório de drift,
+#    JAMAIS para filtrar/descartar colunas.
+# ============================================================
+
+REFERENCE_SCHEMAS = {
+    # NOTA DE PROVENIÊNCIA: 'id' e 'date' foram confirmados em amostra REAL
+    # da API (captura de 2026-05-28, ticker QQQ, 180 registros íntegros,
+    # schema 100% consistente linha a linha). 'id' é a chave sequencial do
+    # banco do GEXBot (incrementa de 12 em 12 nessa amostra -- útil como
+    # detector de gaps/linhas faltantes em capturas futuras). 'date' é a
+    # data em separado do 'datetime' (redundante mas presente sempre).
+    'orderflow': [
+        'id', 'date',
+        'timestamp', 'datetime', 'spot',
+        'z_mlgamma', 'z_msgamma', 'o_mlgamma', 'o_msgamma',
+        'zero_mcall', 'zero_mput', 'one_mcall', 'one_mput',
+        'zcvr', 'ocvr', 'zgr', 'ogr',
+        'zvanna', 'ovanna', 'zcharm', 'ocharm',
+        'agg_dex', 'one_agg_dex', 'agg_call_dex', 'one_agg_call_dex',
+        'agg_put_dex', 'one_agg_put_dex',
+        'net_dex', 'one_net_dex', 'net_call_dex', 'one_net_call_dex',
+        'net_put_dex', 'one_net_put_dex',
+        'dexoflow', 'one_dexoflow', 'gexoflow', 'one_gexoflow',
+        'cvroflow', 'one_cvroflow',
+    ],
+    'classic_majors': [
+        'timestamp', 'spot', 'zero_gamma', 'net_gex_vol', 'net_gex_oi',
+        'mpos_vol', 'mneg_vol', 'mpos_oi', 'mneg_oi',
+    ],
+    'state_majors': [
+        'timestamp', 'spot', 'zero_gamma', 'net_gex_vol', 'net_gex_oi',
+        'mpos_vol', 'mneg_vol', 'mpos_oi', 'mneg_oi',
+    ],
+    'strikes': [
+        'strike', 'call_gex', 'put_gex', 'net_gex',
+        'call_delta', 'put_delta', 'net_delta',
+        'call_gamma', 'put_gamma', 'call_vanna', 'put_vanna',
+        'call_charm', 'put_charm', 'call_oi', 'put_oi',
+        'call_vol', 'put_vol',
+    ],
+    'chain_levels': [
+        'spot', 'pos1', 'pos2', 'pos3', 'pos4', 'pos5',
+        'neg1', 'neg2', 'neg3', 'neg4', 'neg5',
+    ],
+    'greeks_majors': [
+        'greek_type', 'major_positive', 'major_negative',
+        'major_long_gamma', 'major_short_gamma',
+    ],
+}
+
+# Campos que os indicadores V3 (RT_GammaLevels_V3 / RT_OptionsSentiment_V3)
+# sugerem existir (vistos nas telas de configuração: ClassicVolume,
+# StateVolume, Gamma como fontes de ladder; Pivot Level; Major +/- (Vol);
+# Major +/- (OI); Net Gamma; Long/Short Gamma strike; Major Call/Put).
+# Isso NÃO é usado no código -- é só documentação para você conferir o
+# schema_report.json amanhã e ver se esses nomes (ou equivalentes)
+# apareceram nos dados reais.
+PROVAVEIS_CAMPOS_NOVOS_V3 = [
+    'pivot_level', 'long_gamma_strike', 'short_gamma_strike',
+    'major_pos_vol', 'major_neg_vol', 'major_pos_oi', 'major_neg_oi',
+    'net_gamma', 'major_call', 'major_put', 'classic_volume', 'state_volume',
+    'flow_circle_amount', 'convexity_positive', 'convexity_negative',
+]
+
+NON_TICKER_SEGMENTS = {
+    "v1", "v2", "api", "classic", "state", "orderflow", "majors",
+    "maxchange", "hist", "zero", "one", "delta", "gamma", "vanna",
+    "charm", "full", "negotiate", "indicator-api", "indicator_api",
+}
+
+# ============================================================
+# 2. Helpers de instrumento / timestamp
+# ============================================================
+
+def extract_instrument(request_params: dict, url: str) -> str:
+    """
+    Prioridade (combina v4 + v5):
+      1. request_params['ticker']            (autoritativo -- é o que a
+                                                própria requisição usou)
+      2. query string 'ticker' na URL
+      3. segmento do path que pareça ticker (heurística v4, filtra
+         segmentos conhecidos como não-ticker)
+      4. 'unknown' (nunca None -- facilita particionamento/dedup)
+    """
+    if request_params and request_params.get('ticker'):
+        return str(request_params['ticker']).strip().upper()
+
+    if url:
+        parsed = urlparse(url)
+        qs = parse_qs(parsed.query)
+        if qs.get('ticker'):
+            return qs['ticker'][0].strip().upper()
+        for seg in reversed([p for p in parsed.path.split('/') if p]):
+            if seg.lower() in NON_TICKER_SEGMENTS:
+                continue
+            if seg.replace('_', '').isalnum() and 1 <= len(seg) <= 12:
+                return seg.upper()
+
+    logger.warning(f"Instrumento não identificado. url={url} params={request_params}")
+    return 'unknown'
+
+
+def epoch_from_any(value) -> "pd.Int64Dtype":
+    """Converte timestamp numérico OU string ISO em epoch (segundos), sem
+    assumir qual formato virá -- tenta numérico primeiro, depois datetime."""
+    ts = pd.to_numeric(pd.Series([value]), errors='coerce').iloc[0]
+    if pd.notna(ts):
+        return int(ts)
+    parsed = pd.to_datetime(pd.Series([value]), errors='coerce', utc=True).iloc[0]
+    if pd.notna(parsed):
+        return int(parsed.timestamp())
+    return pd.NA
+
+
+def filename_epoch_fallback(file_path: str):
+    """Última linha de defesa: tenta extrair um timestamp do NOME do
+    arquivo de captura (capture_universal.py normalmente grava com
+    timestamp no nome). Não assume formato exato -- tenta padrões comuns."""
+    base = os.path.basename(file_path)
+    import re
+    # padrão AAAAMMDD_HHMMSS ou AAAAMMDD-HHMMSS
+    m = re.search(r'(\d{8})[_-](\d{6})', base)
+    if m:
+        try:
+            dt = datetime.strptime(m.group(1) + m.group(2), '%Y%m%d%H%M%S')
+            return int(dt.replace(tzinfo=timezone.utc).timestamp())
+        except ValueError:
+            pass
+    # padrão epoch cru de 10 ou 13 dígitos no nome do arquivo
+    m = re.search(r'(\d{10,13})', base)
+    if m:
+        raw = m.group(1)
+        val = int(raw)
+        return val if len(raw) == 10 else val // 1000
+    return pd.NA
+
+# ============================================================
+# 3. Resolução do payload (schema-agnostic)
+# ============================================================
+
+def resolve_payload(data: dict):
+    """
+    Localiza onde estão os dados de fato dentro do envelope de captura.
+    Tenta, em ordem, os formatos já vistos no projeto. Se nenhum bater,
+    devolve o próprio `data` -- discover_tables() vai varrer o que houver.
+    """
+    if 'response_data' in data and isinstance(data['response_data'], dict):
+        return data['response_data']
+
+    if 'response' in data and isinstance(data['response'], dict):
+        resp = data['response']
+        for body_key in ('body', 'content', 'text', 'json'):
+            if body_key in resp:
+                body = resp[body_key]
+                if isinstance(body, str):
+                    try:
+                        parsed = json.loads(body)
+                        if isinstance(parsed, dict):
+                            return parsed
+                    except (json.JSONDecodeError, TypeError):
+                        pass
+                elif isinstance(body, dict):
+                    return body
+        return resp
+
+    return data
+
+
+def discover_tables(payload) -> dict:
+    """
+    Descoberta dinâmica: qualquer chave de nível superior cujo valor seja
+    uma lista de dicts (ou um dict único) vira uma tabela candidata.
+    Isso cobre orderflow/classic_majors/etc., E também qualquer tabela
+    nova que a API V3 possa ter introduzido, sem precisar saber o nome
+    dela de antemão.
+    """
+    tables = {}
+    if isinstance(payload, list):
+        # captura "solta" (ex.: array de frames) sem envelope nomeado
+        if payload and isinstance(payload[0], dict):
+            tables['root_records'] = payload
+        return tables
+
+    if not isinstance(payload, dict):
+        return tables
+
+    for key, value in payload.items():
+        if isinstance(value, list) and value and isinstance(value[0], dict):
+            tables[key] = value
+        elif isinstance(value, dict) and value and all(
+            not isinstance(v, (dict, list)) for v in value.values()
+        ):
+            # dict único "achatado" (ex.: um snapshot sem lista) -> 1 linha
+            tables[key] = [value]
+
+    return tables
+
+# ============================================================
+# 4. Metadados técnicos por arquivo
+# ============================================================
+
+def build_meta(data: dict, file_path: str) -> dict:
+    req = data.get('request_params', {}) if isinstance(data.get('request_params'), dict) else {}
+
+    meta = {
+        'source_file': os.path.basename(file_path),
+        'file_mtime_epoch': int(os.path.getmtime(file_path)),
+        'api_timestamp': data.get('timestamp'),
+        'api_datetime': data.get('datetime'),
+        'api_url': data.get('url'),
+        'api_status': data.get('status_code'),
+        'request_action': req.get('action'),
+        'request_hwid': req.get('hwid'),
+        'request_license': req.get('license_key'),
+        'request_ticker': req.get('ticker'),
+        'request_days': req.get('days'),
+        'request_tables': req.get('tables'),
+    }
+
+    # Campos técnicos adicionais, capturados SE existirem (mitmproxy
+    # normalmente expõe headers/método/latência). Não assume nomes fixos --
+    # tenta as chaves mais prováveis e ignora silenciosamente se ausentes.
+    for src_key, alt_keys in {
+        'http_method': ('method', 'request_method'),
+        'response_headers': ('response_headers', 'headers'),
+        'request_headers': ('request_headers',),
+        'latency_ms': ('latency_ms', 'elapsed_ms', 'duration_ms'),
+        'ws_frame_type': ('frame_type', 'opcode', 'ws_type'),
+    }.items():
+        for k in alt_keys:
+            if k in data:
+                meta[src_key] = data[k]
+                break
+            req_or_resp = data.get('request') if isinstance(data.get('request'), dict) else {}
+            if k in req_or_resp:
+                meta[src_key] = req_or_resp[k]
+                break
+
+    return meta
+
+# ============================================================
+# 5. Processamento de um arquivo
+# ============================================================
+
+def process_json_file(file_path: str):
+    """
+    Retorna:
+      tables: dict[table_name] -> DataFrame  (schema-agnostic, sem filtro)
+      instrument: str
+      status_ok: bool
+    """
+    try:
+        with open(file_path, 'r', encoding='utf-8') as f:
+            data = json.load(f)
+    except Exception as e:
+        logger.error(f"Falha ao ler/parsear {file_path}: {e}")
+        return {}, 'unknown', False
+
+    if not isinstance(data, dict):
+        logger.warning(f"{file_path}: raiz não é objeto JSON (é {type(data).__name__}). "
+                        f"Tratando como payload direto de tabela única.")
+        payload = data
+        meta = {'source_file': os.path.basename(file_path),
+                 'file_mtime_epoch': int(os.path.getmtime(file_path))}
+        instrument = 'unknown'
+    else:
+        meta = build_meta(data, file_path)
+        instrument = extract_instrument(data.get('request_params', {}), data.get('url'))
+        payload = resolve_payload(data)
+
+    status = meta.get('api_status') if isinstance(meta, dict) else None
+    status_ok = True
+    if status is not None:
+        try:
+            status_ok = 200 <= int(status) < 300
+        except (TypeError, ValueError):
+            status_ok = True  # status não numérico -- não bloqueia, só avisa
+        if not status_ok:
+            logger.warning(f"{file_path}: status_code={status} -- mantendo dados mas "
+                            f"marcando via coluna 'api_status_ok'=False (NÃO descartando).")
+
+    raw_tables = discover_tables(payload)
+
+    # Campos ESCALARES de nível superior do payload (ex.: response_data.status
+    # = "ok") não são tabela nenhuma, mas também não podem ser descartados --
+    # confirmado em amostra real que a API manda esse tipo de campo junto
+    # das tabelas. Anexa como meta extra em toda linha de toda tabela deste
+    # arquivo, prefixado para não colidir com nomes de campo das tabelas.
+    payload_scalars = {}
+    if isinstance(payload, dict):
+        for k, v in payload.items():
+            if not isinstance(v, (dict, list)):
+                payload_scalars[f'payload_{k}'] = v
+
+    tables = {}
+    for table_name, items in raw_tables.items():
+        rows = []
+        for item in items:
+            if not isinstance(item, dict):
+                continue
+            row = {**meta, **payload_scalars, **item}
+            if not row.get('ticker'):
+                row['ticker'] = instrument
+            row['instrument'] = instrument
+            row['api_status_ok'] = status_ok
+            rows.append(row)
+        if rows:
+            df = pd.DataFrame(rows)
+            df = df.loc[:, ~df.columns.duplicated()]
+            tables[table_name] = df
+
+    n_summary = ", ".join(f"{k}={len(v)}" for k, v in tables.items()) or "nenhuma tabela"
+    logger.info(f"{os.path.basename(file_path)}: {n_summary}")
+    return tables, instrument, status_ok
+
+# ============================================================
+# 6. Timestamp robusto (cascata completa de fallback)
+# ============================================================
+
+def resolve_timestamps(df: pd.DataFrame, file_path_col='source_file', raw_dir=None) -> pd.DataFrame:
+    # NOTA: timestamps podem chegar com casas decimais (ex.: time.time() do
+    # capture, epoch_ms/1000, etc.). astype('Int64') do pandas usa
+    # "safe casting" e QUEBRA em qualquer valor float não-inteiro -- por
+    # isso todo numérico é arredondado (.round()) antes do cast, em vez de
+    # convertido direto. Perder a fração de segundo é aceitável; perder a
+    # linha inteira por uma exceção de cast não é.
+    def _to_int64_safe(series):
+        numeric = pd.to_numeric(series, errors='coerce')
+        return numeric.round().astype('Int64')
+
+    if 'timestamp' not in df.columns:
+        df['timestamp'] = pd.array([pd.NA] * len(df), dtype='Int64')
+    else:
+        df['timestamp'] = _to_int64_safe(df['timestamp'])
+
+    if df['timestamp'].isna().any() and 'api_timestamp' in df.columns:
+        fb = _to_int64_safe(df['api_timestamp'])
+        df['timestamp'] = df['timestamp'].fillna(fb)
+
+    if df['timestamp'].isna().any():
+        for alt in ('datetime', 'api_datetime'):
+            if alt in df.columns:
+                parsed = pd.to_datetime(df[alt], errors='coerce', utc=True)
+                epoch = (parsed.view('int64') // 10**9).astype('Int64')
+                epoch = epoch.where(parsed.notna())
+                df['timestamp'] = df['timestamp'].fillna(epoch)
+                if not df['timestamp'].isna().any():
+                    break
+
+    if df['timestamp'].isna().any() and 'file_mtime_epoch' in df.columns:
+        fb = _to_int64_safe(df['file_mtime_epoch'])
+        df['timestamp'] = df['timestamp'].fillna(fb)
+        if fb.notna().any():
+            logger.warning("Algumas linhas usaram file_mtime_epoch como último fallback de "
+                            "timestamp -- precisão reduzida, revisar origem dessas linhas.")
+
+    return df
+
+# ============================================================
+# 7. Salvamento: raw_all (lossless) + clean (dedup) + quarantine
+# ============================================================
+
+def save_layered(df: pd.DataFrame, table_name: str, out_dir: str, dedup_cols):
+    if df.empty:
+        return
+
+    df = resolve_timestamps(df)
+
+    quarantine_mask = df['timestamp'].isna()
+    if quarantine_mask.any():
+        q_dir = os.path.join(out_dir, 'quarantine')
+        os.makedirs(q_dir, exist_ok=True)
+        q_path = os.path.join(q_dir, f'{table_name}_no_timestamp.parquet')
+        _append_parquet(df[quarantine_mask], q_path, dedup_cols=None)
+        logger.warning(f"{table_name}: {int(quarantine_mask.sum())} linha(s) sem timestamp "
+                        f"-> quarantine/{table_name}_no_timestamp.parquet")
+        df = df[~quarantine_mask]
+
+    if df.empty:
+        return
+
+    raw_dir = os.path.join(out_dir, 'raw_all')
+    clean_dir = os.path.join(out_dir, 'clean')
+    os.makedirs(raw_dir, exist_ok=True)
+    os.makedirs(clean_dir, exist_ok=True)
+
+    # Camada lossless: append puro, sem dedup (mantém até duplicatas exatas).
+    _append_parquet(df, os.path.join(raw_dir, f'{table_name}.parquet'), dedup_cols=None)
+
+    # Camada limpa: dedup pelas colunas-chave, mantendo o registro mais recente.
+    dedup_present = [c for c in (dedup_cols or []) if c in df.columns]
+    _append_parquet(df, os.path.join(clean_dir, f'{table_name}.parquet'), dedup_cols=dedup_present)
+
+
+def _append_parquet(df: pd.DataFrame, filepath: str, dedup_cols):
+    if os.path.exists(filepath):
+        existing = pd.read_parquet(filepath)
+        combined = pd.concat([existing, df], ignore_index=True, sort=False)
+    else:
+        combined = df
+
+    if dedup_cols:
+        combined = combined.drop_duplicates(subset=dedup_cols, keep='last')
+
+    if 'timestamp' in combined.columns:
+        combined = combined.sort_values('timestamp')
+
+    combined.to_parquet(filepath, index=False)
+    logger.info(f"✅ {os.path.relpath(filepath)} ({len(combined)} registros, "
+                f"{len(combined.columns)} colunas)")
+
+# ============================================================
+# 8. Relatório de schema / drift
+# ============================================================
+
+def build_schema_report(all_columns_seen: dict, row_counts: dict, out_dir: str):
+    report = {
+        'generated_at': datetime.now(timezone.utc).isoformat(),
+        'tabelas': {}
+    }
+    for table_name, cols in all_columns_seen.items():
+        ref = set(REFERENCE_SCHEMAS.get(table_name, []))
+        observed = set(cols) - {'source_file', 'file_mtime_epoch', 'api_timestamp',
+                                 'api_datetime', 'api_url', 'api_status',
+                                 'request_action', 'request_hwid', 'request_license',
+                                 'request_ticker', 'request_days', 'request_tables',
+                                 'instrument', 'ticker', 'api_status_ok',
+                                 'http_method', 'response_headers', 'request_headers',
+                                 'latency_ms', 'ws_frame_type'}
+        observed = {c for c in observed if not c.startswith('payload_')}
+        novos = sorted(observed - ref) if ref else sorted(observed)
+        ausentes = sorted(ref - observed) if ref else []
+        report['tabelas'][table_name] = {
+            'linhas_processadas': row_counts.get(table_name, 0),
+            'colunas_observadas': sorted(observed),
+            'colunas_novas_vs_referencia': novos,
+            'colunas_da_referencia_ausentes': ausentes,
+            'is_tabela_conhecida': table_name in REFERENCE_SCHEMAS,
+        }
+
+    os.makedirs(out_dir, exist_ok=True)
+    path = os.path.join(out_dir, f"schema_report_{datetime.now().strftime('%Y%m%d_%H%M%S')}.json")
+    with open(path, 'w', encoding='utf-8') as f:
+        json.dump(report, f, indent=2, ensure_ascii=False, default=str)
+    logger.info(f"📋 Relatório de schema salvo em {path}")
+
+    for table_name, info in report['tabelas'].items():
+        if info['colunas_novas_vs_referencia']:
+            logger.info(f"🆕 {table_name}: colunas novas encontradas -> "
+                        f"{info['colunas_novas_vs_referencia']}")
+        if not info['is_tabela_conhecida']:
+            logger.info(f"🆕 {table_name}: TABELA inteira não estava nos schemas de referência.")
+
+# ============================================================
+# 9. Archive imutável dos originais
+# ============================================================
+
+def archive_raw_file(file_path: str, archive_root: str, epoch_hint=None):
+    """Copia (não move) o JSON original, intacto, para
+    raw_archive/<AAAA-MM-DD>/<nome-original>. Nunca sobrescreve -- se já
+    existir, adiciona sufixo numérico."""
+    ts = epoch_hint if epoch_hint and pd.notna(epoch_hint) else os.path.getmtime(file_path)
+    day = datetime.fromtimestamp(ts, tz=timezone.utc).strftime('%Y-%m-%d')
+    dest_dir = os.path.join(archive_root, day)
+    os.makedirs(dest_dir, exist_ok=True)
+
+    base = os.path.basename(file_path)
+    dest = os.path.join(dest_dir, base)
+    n = 1
+    while os.path.exists(dest):
+        name, ext = os.path.splitext(base)
+        dest = os.path.join(dest_dir, f"{name}__dup{n}{ext}")
+        n += 1
+
+    shutil.copy2(file_path, dest)
+    return dest
+
+# ============================================================
+# 10. Main
+# ============================================================
+
+def main():
+    parser = argparse.ArgumentParser(
+        description='ETL v6: consolida capturas GEXBot/indicator-api em Parquet, '
+                    'schema-agnostic, sem descarte de dados.')
+    parser.add_argument('-i', '--input', default='.', help='Diretório com os JSON capturados')
+    parser.add_argument('-o', '--output', default='./parquet', help='Diretório base de saída')
+    parser.add_argument('--no-archive', action='store_true',
+                        help='Desativa a cópia imutável dos JSON originais (não recomendado)')
+    args = parser.parse_args()
+
+    global logger
+    logger = setup_logging(os.path.join(args.output, 'reports'))
+
+    os.makedirs(args.output, exist_ok=True)
+    archive_root = os.path.join(args.output, 'raw_archive')
+
+    files = sorted(glob.glob(os.path.join(args.input, '*.json')))
+    if not files:
+        logger.error(f"Nenhum arquivo JSON encontrado em {args.input}")
+        sys.exit(1)
+
+    logger.info(f"Encontrados {len(files)} arquivos JSON em {args.input}. Iniciando...")
+
+    all_tables = defaultdict(list)
+    all_columns_seen = defaultdict(set)
+    row_counts = defaultdict(int)
+    arquivos_com_erro = []
+
+    for fp in files:
+        if not args.no_archive:
+            try:
+                archive_raw_file(fp, archive_root)
+            except Exception as e:
+                logger.error(f"Falha ao arquivar {fp}: {e}")
+
+        try:
+            tables, instrument, status_ok = process_json_file(fp)
+        except Exception as e:
+            logger.error(f"[ERRO] falha inesperada em {fp}, pulando arquivo ({e})")
+            arquivos_com_erro.append(os.path.basename(fp))
+            continue
+
+        for table_name, df in tables.items():
+            if df.empty:
+                continue
+            all_tables[table_name].append(df)
+            all_columns_seen[table_name].update(df.columns)
+            row_counts[table_name] += len(df)
+
+    if arquivos_com_erro:
+        logger.warning(f"{len(arquivos_com_erro)}/{len(files)} arquivos falharam: {arquivos_com_erro}")
+
+    for table_name, dfs in all_tables.items():
+        combined = pd.concat(dfs, ignore_index=True, sort=False)
+        combined = combined.loc[:, ~combined.columns.duplicated()]
+
+        if 'strike' in combined.columns:
+            dedup = ['timestamp', 'instrument', 'strike']
+        elif 'greek_type' in combined.columns:
+            dedup = ['timestamp', 'instrument', 'greek_type']
+        else:
+            dedup = ['timestamp', 'instrument']
+
+        save_layered(combined, table_name, args.output, dedup)
+
+    build_schema_report(all_columns_seen, row_counts, os.path.join(args.output, 'reports'))
+
+    logger.info("🎯 Processamento concluído.")
+    logger.info(f"Tabelas processadas: {list(all_tables.keys())}")
+
+
+if __name__ == '__main__':
+    main()

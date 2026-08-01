@@ -1,0 +1,167 @@
+---
+name: startup-guide
+description: PONTO DE PARTIDA DIÁRIO — Arquivos e ordem de leitura para retomar contexto completo do cboe_server_v2 sem perder nada
+metadata: 
+  node_type: memory
+  type: reference
+  date: 2026-07-23
+  originSessionId: cdb463fb-c3f4-4308-b003-0b0009fc8093
+  modified: 2026-07-23T15:17:09.856Z
+---
+
+# ⚠️ STARTUP DIÁRIO — LEIA ANTES DE QUALQUER ALTERAÇÃO
+
+## Como usar este guia
+Todo início de sessão, leia os arquivos na ORDEM abaixo para recuperar o contexto completo.
+**NÃO pule nenhum** — cada um contém decisões críticas que evitam retrabalho.
+
+---
+
+## 📋 ORDEM DE LEITURA OBRIGATÓRIA
+
+### Passo 1 — Índice geral de memórias
+```
+C:\Users\spect\.claude\projects\C--Users-spect--claude\memory\MEMORY.md
+```
+Lista TODOS os documentos disponíveis com descrição. Comece por aqui.
+
+### Passo 2 — Projeto (visão geral)
+```
+D:\SPECT\segundo-cerebro\memory\projects\cboe-server-v2.md
+```
+Arquitetura, endpoints, status atual, pendências.
+
+### Passo 3 — Referência técnica da API (contrato)
+```
+D:\SPECT\segundo-cerebro\memory\projects\api-gexbot-referencia.md
+```
+Formatos EXATOS de cada endpoint. Campos, tipos, fórmulas. Correções aplicadas por data.
+
+### Passo 4 — Sessão MAIS RECENTE (estado atual)
+```
+D:\SPECT\segundo-cerebro\memory\sessions\sessao-23jul2026-resume.md
+```
+**Documento MESTRE** — contém:
+- Todas as correções validadas HOJE (23/Jul) — seções 1 e 2
+- Fórmulas validadas contra a API — seção 3
+- Validações críticas (comparação lado a lado) — seção 4
+- Decisões de arquitetura — seção 5
+- Pendências estruturais — seção 6
+- Comandos de operação — seção 7
+- Lições aprendidas (NÃO REPETIR) — seção 10
+
+### Passo 5 — Sessões ANTERIORES (evolução)
+Leia em ordem cronológica para entender POR QUE cada decisão foi tomada:
+
+```
+D:\SPECT\segundo-cerebro\memory\sessions\sessao-22jul2026-noite.md
+```
+- Fix string→float types no orderflow
+- Pré-load CSV com tipos corretos
+- strikes_json como STRING (ParseFlatJson fix) — **NUNCA reverter**
+- NetValue normalizado [-200, 200] pixels — **NUNCA reverter**
+- greeks_strikes com inner array [0,0,0] — **NUNCA reverter**
+- Mapeamento dos indicadores NT (DLL original vs custom)
+
+```
+D:\SPECT\segundo-cerebro\memory\sessions\sessao-22jul2026-tarde.md
+```
+- Timestamp Unix (ISO→int) no poll endpoint
+- major_* scaling NQ
+- greeks_majors e chain_levels adicionados ao dataset
+- Sleep 60s → threading.Event (reload imediato)
+- Volume-based flow fallback (gexoflow sem bid/ask)
+- NQ flows copiados do QQQ
+- zero_gamma via volume-based GEX (não OI)
+- Tipos corretos (id=int, timestamp=int, spot=float) — **NUNCA reverter**
+- zero_cross_x fallback
+
+```
+D:\SPECT\segundo-cerebro\memory\sessions\sessao-22jul2026-resume.md
+```
+- NDX real para flows/DEX do NQ (249× melhor que QQQ→NQ)
+- Calibração zgr 19.3× (empírica, pode variar)
+- Vanna dealer perspective (sinal invertido)
+- Flow sign negation (OptionsSentiment)
+- Update_dataset — não poluir com registros vazios
+- Captura dupla — since_ts e filtro por ticker
+
+```
+D:\SPECT\segundo-cerebro\memory\sessions\sessao-21jul2026-resume.md
+```
+- zgr NÃO é delta EMA — é exposição ABSOLUTA
+- gexoflow/dexoflow são imbalance-based (não delta)
+- FlowCalculator reestruturado
+- Fórmulas GexBot validadas
+
+```
+D:\SPECT\segundo-cerebro\memory\entry-swap-fix-23jul.md
+```
+- entry[1]=net_gex_vol, entry[2]=net_gex_oi — confirmado via captures
+- **NÃO afeta ladder** (usa inner[0])
+- **NUNCA reverter**
+
+### Passo 6 — Próximos passos (Barchart integration)
+```
+D:\SPECT\segundo-cerebro\memory\projects\barchart-integration.md
+```
+Plano para integrar dados NQ reais (CME) via Barchart.
+
+---
+
+## 📊 EVOLUÇÃO COMPLETA (20/Jul → 23/Jul)
+
+| Data | Sessão | O que foi feito | Estado |
+|:----:|--------|----------------|:------:|
+| 20/Jul | — | CSV_HEADER 52 campos, NQ scaling inicial, zero_gamma fix | ⚠️ Base |
+| 21/Jul | manhã+tarde | zgr/zcvr absolutos, gexoflow ativado, FlowCalculator, fórmulas GexBot validadas | ✅ |
+| 22/Jul | manhã | NDX real flows, calibração 19.3×, vanna dealer perspective, poll ISO→int | ✅ |
+| 22/Jul | tarde | Formato response (int/float), zero_gamma volume-based, greeks_majors, chain_levels, threading.Event | ✅ |
+| 22/Jul | noite | string→float, pre-load CSV, strikes_json string, NetValue pixels, greeks format, NT mapeamento | ✅ |
+| 23/Jul | manhã | Entry swap, NQ spot cache, net_gex_vol≠oi, greeks 7 elem, df_0dte fix, clip removal, NDX real REVERTIDO | ✅ |
+| 23/Jul | (final) | Documentação consolidada, startup guide | ✅ |
+
+---
+
+## 🚫 REGRAS ABSOLUTAS (NUNCA ALTERAR)
+
+| Regra | Motivo | Documento de origem |
+|-------|--------|-------------------|
+| strikes_json como STRING | ParseFlatJson não lê arrays aninhados | [[sessao-22jul2026-noite]] |
+| NetValue normalizado [-200,200] | barLen da fórmula NT | [[sessao-22jul2026-noite]] |
+| entry[1]=net_gex_vol | Confirmado via captures API | [[entry-swap-fix-23jul]] |
+| greeks_strikes 7 elementos | ParseGreekStrikeEntry espera 7 | [[sessao-22jul2026-noite]] |
+| id=int, timestamp=int, spot=float | Contrato da API | [[sessao-22jul2026-tarde]] |
+| NUNCA NDX real para chain_strikes | QQQ scaling é mais consistente | [[sessao-23jul2026-resume]] |
+| NUNCA remover zgr calibration sem Barchart | 19.3× é o melhor fator conhecido | [[sessao-22jul2026-resume]] |
+
+---
+
+## 📁 ARQUIVO DO SERVIDOR
+```
+D:\SPECT\RTI-Local\novo-servidor\cboe_server_v2.py
+```
+**130 KB, ~3200 linhas.** Contém TODAS as correções de 20/Jul a 23/Jul.
+
+---
+
+## ❓ O QUE FAZER SE...
+
+### ...o ladder não renderizar
+1. NT está recebendo dados? Verificar `chain_strikes` no endpoint
+2. `strikes_json` é string? Verificar tipo no HTTP response
+3. NetValue está em [-200,200]? Verificar inner[0]
+4. Se tudo OK → RT pode precisar de restart (Rithmic/conexão)
+5. ⚠️ NÃO tentar mudar fonte de dados (NDX real já foi testado e rejeitado)
+
+### ...os valores não baterem com a API
+1. Comparar usando `captura_dupla.py` ou query manual
+2. Verificar se é diferença esperada (QQQ scaling)
+3. Se for campo novo não documentado → capturar e documentar
+4. ⚠️ NÃO alterar fórmulas validadas sem confrontar com a API
+
+### ...o servidor crashar
+1. Verificar `/tmp/server.log` (se redirecionado)
+2. Verificar se outro processo ocupou a porta 8081
+3. `taskkill //F //PID <pid>` para matar processo antigo
+4. Reiniciar com `> /tmp/server.log 2>&1 &`

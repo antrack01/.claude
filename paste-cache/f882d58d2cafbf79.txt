@@ -1,0 +1,53 @@
+Aqui está a configuração atual do Proxifier que li:
+       Arquivo: C:\Users\spect\AppData\Roaming\Proxifier4\Profiles\Default.ppx
+       🟢 REGRAS ATUAIS:
+
+  ┌─────┬──────────────────┬───────────┬─────────────────┬──────────────────────┐
+  │  #  │       Nome       │   Ação    │   Aplicações    │       Destino        │
+  ├─────┼──────────────────┼───────────┼─────────────────┼──────────────────────┤
+  │ 1   │ python.exe       │  Direct   │ python.exe      │ qualquer             │
+  ├─────┼──────────────────┼───────────┼─────────────────┼──────────────────────┤
+  │ 2   │ "bm loader.exe"  │  Direct   │ "bm loader.exe" │ qualquer             │
+  ├─────┼──────────────────┼───────────┼─────────────────┼──────────────────────┤
+  │ 3   │ Localhost        │  Direct   │ qualquer        │ localhost; 127.0.0.1 │  ├─────┼──────────────────┼───────────┼─────────────────┼──────────────────────┤
+  │ 4   │ Default ninja    │ Proxy 101 │ ninjatrader.exe │ qualquer             │  ├─────┼──────────────────┼───────────┼─────────────────┼──────────────────────┤
+  │ 5   │ Default (direct) │  Direct   │ qualquer        │ qualquer             │
+  ├─────┼──────────────────┼───────────┼─────────────────┼──────────────────────┤
+  │ 6   │ Default          │  Direct   │ qualquer        │ qualquer             │
+  └─────┴──────────────────┴───────────┴─────────────────┴──────────────────────┘
+
+  🟢 PROXY 101:
+
+  - Address: 127.0.0.1
+  - Port: 8081
+  - Type: HTTPS
+
+  ---
+  Análise do "Bug 2" que o texto menciona:
+
+  O texto diz que as requisições indo para http://127.0.0.1:8081/indicator-api?... são
+  problema. Isso faz sentido se o indicador NT8 estiver configurado para usar 127.0.0.1:8081  como servidor direto da API (não como proxy).
+
+  Com as regras atuais:
+  - Regra 3 (Localhost): tráfego para 127.0.0.1 → Direct n
+  - Regra 4 (Default ninja): só ninjatrader.exe → Proxy 101
+
+  O conflito: se o indicador dentro do ninjatrader.exe faz requisição para 127.0.0.1:8081
+  como servidor da API, a Regra 3 (Localhost) pega antes e manda Direct — o tráfego nunca
+  chega no proxy. Ele vai direto pro mitmdump que está na mesma porta, causando o loop de
+  "destination unknown".
+
+  🔧 O ajuste necessário:
+
+  A Regra 3 (Localhost) precisa vir depois da Regra 4 (Default ninja), ou a Regra 4 precisa
+  especificar o target 134.209.228.88:
+
+  Regra "Default ninja": ninjatrader.exe → 134.209.228.88 → Proxy 101
+  Regra Localhost: qualquer → 127.0.0.1 → Direct
+
+  Isso garante que:
+  1. NT8 tentando alcançar 134.209.228.88 → vai pro mitmdump via proxy ✅
+  2. NT8 (ou qualquer app) tentando 127.0.0.1 → vai direto ✅
+  3. O mitmdump só vê tráfego real da API ✅
+
+Ajuste a regra nessa ordem

@@ -1,0 +1,13 @@
+using System;
+using System.Runtime.CompilerServices;
+
+namespace NinjaTrader.NinjaScript.Indicators
+{
+	public class StrikeLevelData
+	{
+		public double Strike { get; set; }
+		public double Value1 { get; set; }
+		public double Value2 { get; set; }
+		public double NetValue { get; set; }
+	}
+}

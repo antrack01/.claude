@@ -1,0 +1,240 @@
+#!/usr/bin/env python3
+"""Teste isolado: comparar flows NDX real vs QQQ-scaled para NQ.
+
+Uso:
+    python teste_ndx_vs_qqq.py
+
+Sem alterar o servidor em produção.
+"""
+import json
+import math
+import time
+import sys
+from datetime import datetime
+
+sys.stdout.reconfigure(encoding='utf-8')
+
+try:
+    from openbb import obb
+except ImportError:
+    print("❌ OpenBB não disponível")
+    sys.exit(1)
+
+# ── Importar funções do servidor (sem iniciar o server) ─────────────
+sys.path.insert(0, r"D:\SPECT\RTI-Local\novo-servidor")
+from cboe_server_v2 import (
+    prepare_chain, calc_gex_levels, calc_dex_levels, calc_overnight_levels,
+    calc_second_order_greeks, FlowCalculator, _norm_pdf, RATIO_NDX_QQQ_FALLBACK,
+    scale_levels_to_nq,
+)
+
+def fetch_chain(symbol):
+    """Busca chain CBOE e retorna (df_raw, spot)."""
+    print(f"  Buscando {symbol}...", end=" ", flush=True)
+    t0 = time.time()
+    result = obb.derivatives.options.chains(symbol=symbol, provider="cboe")
+    df = result.to_df()
+    spot = float(df["underlying_price"].dropna().iloc[0])
+    dt = time.time() - t0
+    print(f"{len(df)} linhas, spot={spot:.2f} ({dt:.1f}s)")
+    return df, spot
+
+def main():
+    print("=" * 70)
+    print("  TESTE: NDX real vs QQQ-scaled para NQ_NDX")
+    print(f"  {datetime.now().strftime('%d/%b/%Y %H:%M:%S')} BRT")
+    print("=" * 70)
+
+    # ── 1. Fetch QQQ ────────────────────────────────────────────────
+    print("\n📊 QQQ:")
+    df_qqq_raw, spot_qqq = fetch_chain("QQQ")
+    df_qqq = prepare_chain(df_qqq_raw, spot_qqq)
+
+    # ── 2. Fetch NDX ────────────────────────────────────────────────
+    print("\n📊 NDX:")
+    df_ndx_raw, spot_ndx = fetch_chain("NDX")
+    df_ndx = prepare_chain(df_ndx_raw, spot_ndx)
+
+    ratio = RATIO_NDX_QQQ_FALLBACK
+    print(f"\n  Ratio QQQ→NQ: {ratio:.4f}")
+    print(f"  Spot QQQ: {spot_qqq:.2f}  Spot NDX: {spot_ndx:.2f}")
+    print(f"  Ratio real: {spot_ndx / spot_qqq:.4f}")
+
+    # ── 3. Cálculos QQQ ─────────────────────────────────────────────
+    print("\n" + "─" * 50)
+    print("  CÁLCULOS QQQ:")
+    print("─" * 50)
+
+    levels_z_qqq = calc_gex_levels(df_qqq, spot_qqq, dte_filter=0)
+    dex_0dte_qqq = calc_dex_levels(df_qqq, spot_qqq, dte_filter=0)
+    levels_o_qqq = calc_overnight_levels(df_qqq, spot_qqq)
+
+    flow_calc_qqq = FlowCalculator()
+    flow_qqq = flow_calc_qqq.update(df_qqq, spot_qqq, df_qqq_raw)
+    greeks_qqq = calc_second_order_greeks(df_qqq, spot_qqq)
+
+    levels_qqq = {**levels_z_qqq, **dex_0dte_qqq,
+        "o_mlgamma": levels_o_qqq.get("o_mlgamma", 0),
+        "o_msgamma": levels_o_qqq.get("o_msgamma", 0),
+    }
+
+    print(f"  zero_gamma={levels_qqq.get('zero_gamma',0):.2f}")
+    print(f"  z_mlgamma={levels_qqq.get('z_mlgamma',0):.2f}")
+    print(f"  z_msgamma={levels_qqq.get('z_msgamma',0):.2f}")
+    print(f"  zgr={flow_qqq.get('zgr',0):.2f}")
+    print(f"  zcvr={flow_qqq.get('zcvr',0):.2f}")
+    print(f"  gexoflow={flow_qqq.get('gexoflow',0):.4f}")
+    print(f"  dexoflow={flow_qqq.get('dexoflow',0):.4f}")
+    print(f"  cvroflow={flow_qqq.get('cvroflow',0):.4f}")
+    print(f"  agg_dex={dex_0dte_qqq.get('agg_dex',0):.2f}")
+    print(f"  net_dex={dex_0dte_qqq.get('net_dex',0):.2f}")
+
+    # ── 4. Cálculos NDX real ────────────────────────────────────────
+    print("\n" + "─" * 50)
+    print("  CÁLCULOS NDX (REAL):")
+    print("─" * 50)
+
+    levels_z_ndx = calc_gex_levels(df_ndx, spot_ndx, dte_filter=0)
+    dex_0dte_ndx = calc_dex_levels(df_ndx, spot_ndx, dte_filter=0)
+    levels_o_ndx = calc_overnight_levels(df_ndx, spot_ndx)
+
+    flow_calc_ndx = FlowCalculator()
+    flow_ndx = flow_calc_ndx.update(df_ndx, spot_ndx, df_ndx_raw)
+    greeks_ndx = calc_second_order_greeks(df_ndx, spot_ndx)
+
+    levels_ndx = {**levels_z_ndx, **dex_0dte_ndx,
+        "o_mlgamma": levels_o_ndx.get("o_mlgamma", 0),
+        "o_msgamma": levels_o_ndx.get("o_msgamma", 0),
+    }
+
+    print(f"  zero_gamma={levels_ndx.get('zero_gamma',0):.2f}")
+    print(f"  z_mlgamma={levels_ndx.get('z_mlgamma',0):.2f}")
+    print(f"  z_msgamma={levels_ndx.get('z_msgamma',0):.2f}")
+    print(f"  zgr={flow_ndx.get('zgr',0):.2f}")
+    print(f"  zcvr={flow_ndx.get('zcvr',0):.2f}")
+    print(f"  gexoflow={flow_ndx.get('gexoflow',0):.4f}")
+    print(f"  dexoflow={flow_ndx.get('dexoflow',0):.4f}")
+    print(f"  cvroflow={flow_ndx.get('cvroflow',0):.4f}")
+    print(f"  agg_dex={dex_0dte_ndx.get('agg_dex',0):.2f}")
+    print(f"  net_dex={dex_0dte_ndx.get('net_dex',0):.2f}")
+
+    # ── 5. QQQ escalado para NQ ─────────────────────────────────────
+    print("\n" + "─" * 50)
+    print("  QQQ ESCALADO → NQ (via scale_levels_to_nq):")
+    print("─" * 50)
+
+    levels_nq_scaled = scale_levels_to_nq(levels_qqq, spot_qqq, ratio)
+    FLOW_RATIO = 5.5
+    flow_nq_scaled = {}
+    for k, v in flow_qqq.items():
+        if k in ("zgr", "ogr", "zcvr", "ocvr", "zvanna", "ovanna"):
+            flow_nq_scaled[k] = v * FLOW_RATIO
+        else:
+            flow_nq_scaled[k] = v
+
+    print(f"  zero_gamma={levels_nq_scaled.get('zero_gamma',0):.2f}")
+    print(f"  z_mlgamma={levels_nq_scaled.get('z_mlgamma',0):.2f}")
+    print(f"  z_msgamma={levels_nq_scaled.get('z_msgamma',0):.2f}")
+    print(f"  zgr={flow_nq_scaled.get('zgr',0):.2f}")
+    print(f"  zcvr={flow_nq_scaled.get('zcvr',0):.2f}")
+    print(f"  gexoflow={flow_nq_scaled.get('gexoflow',0):.4f}")
+    print(f"  dexoflow={flow_nq_scaled.get('dexoflow',0):.4f}")
+    print(f"  cvroflow={flow_nq_scaled.get('cvroflow',0):.4f}")
+
+    # ── 6. COMPARAÇÃO DIRETA ────────────────────────────────────────
+    print("\n" + "=" * 70)
+    print("  COMPARAÇÃO: NDX Real vs QQQ-escalado vs API de referência")
+    print("=" * 70)
+
+    # Calcular ratios
+    def ratio_str(val_real, val_scaled):
+        if val_real and abs(val_real) > 0.01:
+            r = val_scaled / val_real
+            return f"{r:.2f}×"
+        return "N/A"
+
+    campos_flow = [
+        ("zero_gamma", levels_ndx.get("zero_gamma", 0), levels_nq_scaled.get("zero_gamma", 0)),
+        ("z_mlgamma",  levels_ndx.get("z_mlgamma", 0),  levels_nq_scaled.get("z_mlgamma", 0)),
+        ("z_msgamma",  levels_ndx.get("z_msgamma", 0),  levels_nq_scaled.get("z_msgamma", 0)),
+        ("zgr",        flow_ndx.get("zgr", 0),           flow_nq_scaled.get("zgr", 0)),
+        ("zcvr",       flow_ndx.get("zcvr", 0),          flow_nq_scaled.get("zcvr", 0)),
+        ("gexoflow",   flow_ndx.get("gexoflow", 0),      flow_nq_scaled.get("gexoflow", 0)),
+        ("dexoflow",   flow_ndx.get("dexoflow", 0),      flow_nq_scaled.get("dexoflow", 0)),
+        ("cvroflow",   flow_ndx.get("cvroflow", 0),      flow_nq_scaled.get("cvroflow", 0)),
+        ("agg_dex",    dex_0dte_ndx.get("agg_dex", 0),   dex_0dte_qqq.get("agg_dex", 0)),
+        ("net_dex",    dex_0dte_ndx.get("net_dex", 0),   dex_0dte_qqq.get("net_dex", 0)),
+    ]
+
+    print(f"\n  {'Campo':<15s} {'NDX Real':>14s} {'QQQ→NQ':>14s} {'Ratio':>8s}  {'OK?'}")
+    print(f"  {'─'*15} {'─'*14} {'─'*14} {'─'*8}  {'─'*3}")
+
+    for nome, v_real, v_scaled in campos_flow:
+        ratio_str_val = ratio_str(v_real, v_scaled)
+        # Check if signs match
+        sign_ok = (v_real >= 0 and v_scaled >= 0) or (v_real < 0 and v_scaled < 0)
+        mag_ok = abs(ratio_str_val.replace("×","").replace("N/A","0").strip()) if ratio_str_val != "N/A" else False
+        try:
+            mag_diff = abs(float(ratio_str_val.replace("×","")))
+            status = "✅" if (sign_ok and 0.5 < mag_diff < 2.0) else ("⚠️" if sign_ok else "❌")
+        except:
+            status = "?"
+
+        print(f"  {nome:<15s} {v_real:>14.2f} {v_scaled:>14.2f} {ratio_str_val:>8s}  {status}")
+
+    # ── 7. RESUMO ────────────────────────────────────────────────────
+    print("\n" + "=" * 70)
+    print("  RESUMO")
+    print("=" * 70)
+
+    # Níveis de preço (z_mlgamma, zero_gamma) - devem ser próximos
+    zg_real = levels_ndx.get("zero_gamma", 0)
+    zg_scaled = levels_nq_scaled.get("zero_gamma", 0)
+    if zg_real > 0:
+        zg_diff_pct = abs(zg_scaled - zg_real) / zg_real * 100
+    else:
+        zg_diff_pct = 999
+
+    print(f"\n  📏 NÍVEIS DE PREÇO:")
+    print(f"     zero_gamma: NDX={zg_real:.0f}  QQQ→NQ={zg_scaled:.0f}  dif={zg_diff_pct:.1f}%")
+    if zg_diff_pct < 10:
+        print(f"     ✅ Excelente! Escala QQQ→NQ funciona para níveis de preço.")
+    elif zg_diff_pct < 25:
+        print(f"     ⚠️ Aceitável, mas com diferença.")
+    else:
+        print(f"     ❌ Diferença grande.")
+
+    # Flows (zgr, zcvr) - verificar sinal e magnitude
+    zgr_real = flow_ndx.get("zgr", 0)
+    zgr_scaled = flow_nq_scaled.get("zgr", 0)
+    zgr_sign_ok = (zgr_real >= 0 and zgr_scaled >= 0) or (zgr_real < 0 and zgr_scaled < 0)
+    zcvr_real = flow_ndx.get("zcvr", 0)
+    zcvr_scaled = flow_nq_scaled.get("zcvr", 0)
+    zcvr_sign_ok = (zcvr_real >= 0 and zcvr_scaled >= 0) or (zcvr_real < 0 and zcvr_scaled < 0)
+
+    print(f"\n  🔄 FLOWS:")
+    print(f"     zgr:  NDX={zgr_real:>10.2f}  QQQ→NQ={zgr_scaled:>10.2f}  sinal={'✅' if zgr_sign_ok else '❌'}")
+    print(f"     zcvr: NDX={zcvr_real:>10.2f}  QQQ→NQ={zcvr_scaled:>10.2f}  sinal={'✅' if zcvr_sign_ok else '❌'}")
+
+    # DEX
+    adx_real = dex_0dte_ndx.get("agg_dex", 0)
+    adx_scaled = dex_0dte_qqq.get("agg_dex", 0)
+    ndx_real = dex_0dte_ndx.get("net_dex", 0)
+    ndx_scaled = dex_0dte_qqq.get("net_dex", 0)
+
+    print(f"\n  💰 DEX:")
+    print(f"     agg_dex: NDX={adx_real:>10.2f}  QQQ={adx_scaled:>10.2f}  dif={abs(adx_scaled-adx_real)/max(abs(adx_real),1)*100:.0f}%")
+    print(f"     net_dex: NDX={ndx_real:>10.2f}  QQQ={ndx_scaled:>10.2f}  dif={abs(ndx_scaled-ndx_real)/max(abs(ndx_real),1)*100:.0f}%")
+
+    print(f"\n  📋 VEREDITO:")
+    if zg_diff_pct < 15 and zgr_sign_ok and zcvr_sign_ok:
+        print(f"     🟢 NDX fetch traria benefício marginal. QQQ scaling é suficiente.")
+    elif zg_diff_pct < 15 and (not zgr_sign_ok or not zcvr_sign_ok):
+        print(f"     🟡 NDX fetch melhoraria SIGNIFICATIVAMENTE flows (sinal diferente).")
+    else:
+        print(f"     🔴 NDX fetch é RECOMENDADO para precisão.")
+
+    print()
+
+if __name__ == "__main__":
+    main()

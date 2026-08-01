@@ -1,0 +1,54 @@
+---
+name: cboe-server-v2
+description: Projeto cboe_server_v2 — substituto local API GexBot
+status: em desenvolvimento
+ultima-atualizacao: 2026-07-20
+---
+
+# Projeto: cboe_server_v2
+
+## Descrição
+Servidor HTTP local que replica o contrato da API GexBot (gexbot.com)
+usando OpenBB CBOE como fonte de dados de opções. Serve dados para
+indicadores NinjaTrader (RT_GammaLevels, RT_OptionsSentiment).
+
+## Diretório
+`D:\SPECT\RTI-Local\novo-servidor\cboe_server_v2.py`
+
+## Status Atual (20/Jul/2026)
+✅ Fases 0-8 implementadas
+✅ GEX corrigido: Γ×OI×S×0.01
+✅ VEX corrigido: colapso IV a zero
+✅ CEX verificado: fórmula charm correta
+✅ Chain_strikes com interpolação NQ step $8
+✅ Greeks_strikes com delta/gamma/vanna/charm
+✅ CSV com 52 campos para NinjaTrader
+🔄 Pendente: flow-implied dealer para net_dex
+🔄 Pendente: gexoflow/dexoflow imbalance-based
+🔄 Pendente: 14 endpoints REST faltantes
+
+## Comandos Úteis
+```bash
+# Iniciar servidor
+cd D:\SPECT\RTI-Local\novo-servidor && python cboe_server_v2.py
+
+# Validar
+curl "http://127.0.0.1:8081/indicator-api?action=validate"
+
+# Ver dados
+curl "http://127.0.0.1:8081/indicator-api?action=data&tables=orderflow&last=1"
+```
+
+## Arquivos do Projeto
+- `cboe_server_v2.py` — servidor principal
+- `PLANO.md` — plano de implementação (9 fases)
+- `STATUS.md` — status detalhado
+- `validador_estrutural.py` — validador contra captures
+
+## Capturas de Referência
+`D:\SPECT\GBX-ORIGIN-V3\proxy_dumps\captures\`
+
+## Sessões Relacionadas
+- [[sessao-20jul2026]] — implementação inicial
+- [[sessao-20jul2026-parte2]] — bugs + análise captures
+- [[sessao-20jul2026-parte3]] — correções GEX/VEX/CEX

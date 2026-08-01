@@ -1,0 +1,119 @@
+---
+name: sessao-24jul2026-noite
+description: Sessão 24/Jul noite — 8 correções ladder/sentiment, validação vs API, análise NT8 indicadores
+metadata:
+  type: session_resume
+  date: 2026-07-24
+  session_hours: "20:30-22:00 BRT"
+---
+
+# Sessão 24/Jul noite — Correções Ladder, Sentiment e Calibração SINT32
+
+## Problemas Relatados
+1. **Ladder NQ_NDX muito disperso** — strikes laterais no gráfico NT8 com barras GEX desalinhadas
+2. **Option sentiment "chão"** — call e put no mesmo nível zero
+3. **major+ / major- NQ distantes** dos valores da API original
+
+## Metodologia de Diagnóstico
+- Varredura total comparativa entre **849 pares** orig_*/nosso_* em `D:\SPECT\GBX-ORIGIN-V3\proxy_dumps\captura_continua\2026-07-24\`
+- Validação em 4 timestamps (11:25, 13:21, 14:34, 15:58)
+- Leitura dos indicadores NT8: `RT_OptionsSentiment_Local.cs` e `RetailTraderPointV3_Local.cs` para entender como consomem os dados
+
+## Achados da Varredura
+
+| Métrica | ORIGINAL (NQ_NDX) | NOSSO (antes) | Problema |
+|---------|-------------------|---------------|----------|
+| strike count | ~127 | ~530 | 4× mais strikes |
+| strike range | ±2% do spot (27858→28978) | ±65% (8442→45967) | **Muito disperso** |
+| inner[0] (NetValue) | ~[-200, +200] (já em pixel) | ~0.00036 (normalização falha) | **Escala errada** |
+| inner array length | **5** elem | **6** elem | NT8 só lê inner[0] — irrelevante |
+| zero_gamma (state/zero) | **0.0** | 28345 | Não alinhado |
+| zgr (orderflow) | -409.93 | -11.7 | **35× menor** (sentiment afetado) |
+| agg_call_dex | -661.77 | -623.66 | ✅ 6% (escala 113 OK) |
+| agg_put_dex | +664.56 | +2071.0 | **3× maior** |
+
+## Descoberta: NT8 só lê inner[0] do chain_strikes
+
+`RetailTraderPointV3_Local.cs` (linhas 789-813, 1725-1730):
+- **`ParseChainStrikeEntry`** lê: `parts[0]=strike, parts[1]=value1, parts[2]=value2, arrParts[0]=NetValue`
+- **`DrawLadder`** só usa: `s.Strike` (posição Y) e `s.NetValue` (comprimento/cor da barra)
+- **Não lê** Value1, Value2 nem inner[1..5] — então BUG 2 (formato 5 vs 6 elem) **não afeta o ladder**
+
+`RT_OptionsSentiment_Local.cs` (linhas 464-481):
+- Default: `GammaImbalance` mode → usa `zgr` como valor líquido único (positivo=call, negativo=put)
+- Normalização 0-100% em OnBarUpdate (L517-529) → só direção importa, magnitude é convertida em %
+
+## Correções Aplicadas (v3.1 — 8 mudanças)
+
+### BUG 1 — Filtro de strikes ±2% do spot
+- **Local**: `build_chain_strikes`, entre L1585 (sort) e L1598 (loop)
+- **O quê**: filtrar `grouped` a strikes dentro de `spot ± spot×0.02`
+- **Efeito**: ~127 strikes (vs 530), range restrito centrado no spot
+
+### BUG 3 — Divisão SINT32 no inner do chain_strikes
+- **Local**: `build_chain_strikes`, loop de emissão (L1604-1616)
+- **O quê**: dividir call_gex/put_gex por `SINT32_GEX_SCALE_QQQ=9`, call_dex/put_dex por `SINT32_DEX_SCALE_QQQ=113` ANTES de computar NetValue e emitir
+- **Efeito**: inner[0] (NetValue) deixa de ser ~0.00036, normalização [-200,200] funciona
+
+### BUG 6 — zero_gamma=0 para state/zero
+- **Local**: `build_chain_strikes`, após clamp 3% (L1596)
+- **O quê**: `if chain_type == "state" and period == "zero": zero_gamma = 0.0`
+- **Alinhamento**: API original retorna zero_gamma=0.0 em state/zero
+
+### zgr fix 1 — zgr usa todos DTEs (não só 0DTE)
+- **Local**: `FlowCalculator.update` (L1142-1147)
+- **Antes**: `df_z = df[df["dte"] <= 0].copy()` — poucos strikes
+- **Depois**: `df_z = df.copy()` — mesmo set que ogr
+- **Motivo**: ORIG zgr ≈ 10× ORIG ogr. Com mesmo set, zgr ~ ogr. Calibração adicional no scale.
+
+### zgr fix 2 — Scale NDX (0.9)
+- **Local**: `_ndx_flow_scales` no NDX path (L2904-2912)
+- **Fator**: zgr=0.9 (empírico: 3 timestamps → orig zgr/orig ogr ≈ 10)
+- **Efeito**: no NDX: zgr_output = zgr_raw/0.9 ≈ 1.11× ogr_raw / (9) = 10× ogr_output ≈ -410 (bate ORIG)
+- **Evidência**: orig zgr/ogr ratios: 11.08 (112554), 8.84 (113210), 10.40 (114340)
+
+### zgr fix 3 — QQQ mantém scale /9
+- **Local**: `_flow_scales` no QQQ path
+- **Fator**: `SINT32_GEX_SCALE_QQQ=9.0` (inalterado)
+- **Motivo**: QQQ não tem ORIG para calibrar; scale /9 já validado para ogr
+
+### zgr fix 4 — NDX path agora escala flows
+- **Local**: NDX real path (após L2904)
+- **O quê**: adicionado `flow_nq = {k: v / _ndx_flow_scales[..] ...}`
+- **Antes**: NDX flows iam sem SINT32 scale → valores brutos
+- **Depois**: NDX flows escalados igual QQQ
+
+### Comentários corrigidos
+- L2771-2776: removido "zgr era delta entre ciclos" (nota manhã revertida)
+- L2872-2878: mesmo fix no NDX path
+
+## Indicadores NT8 Lidos
+
+1. **`RT_OptionsSentiment_Local.cs`** (sentiment panel inferior):
+   - Lê `orderflow` via HTTP (`/indicator-api?action=data&tables=orderflow`)
+   - DataSource default = `GammaImbalance` (usa `zgr`)
+   - `OnBarUpdate` normaliza para 0-100% → só direção (call/put) importa, não magnitude absoluta
+
+2. **`RetailTraderPointV3_Local.cs`** (ladder lateral + pontos de gamma):
+   - Lê TODAS as tabelas via HTTP (`chain_strikes`, `classic_majors`, `state_majors`, `greeks_strikes`)
+   - Ladder: `ParseChainStrikeEntry` (L789-813) extrai strike + value1 + value2 + inner[0]
+   - Só inner[0] (NetValue) usado no `DrawLadder` (L1725-1730): `barLen = |NetValue| * 0.01 * widthPct`
+   - `ParseGreekStrikeEntry` (L841-864): mesmo formato para greeks strikes
+
+## Lições Aprendidas
+1. Nunca confiar em documentação não validada contra dados reais (chain_levels era "por OI" na doc de 21/Jul, mas na prática ordena por volume)
+2. NT8 indicadores são clientes HTTP do nosso server — mudanças no server afetam NT8 sem recompilação
+3. Sempre validar formato de inner array contra o consumo real (NT8 só lê inner[0])
+4. O zgr do ORIG é 10× maior que ogr — provavelmente usa S² (spot²) que é a fórmula oficial do site GexBot
+5. Capturas pareadas orig_*/nosso_* são ferramentas de diagnóstico poderosas (849 pares em 24/Jul)
+
+## Pendências
+- Validar correções com dados de mercado ao vivo (segunda-feira em horário de pregão)
+- SINT32_DEX_SCALE para agg_put_dex: 3× superestimado — investigar se put_delta está correto
+- zcvr/ocvr com sinal invertido (our zcvr=+18.6 vs orig zcvr=-1526) — bug de sinal no vanna
+
+## Sessões Relacionadas
+- [[sessao-24jul2026-resume]] — Manhã 24/Jul (7 correções, zgr delta REVERTIDO)
+- [[sessao-24jul2026-resume-v2]] — Tarde 24/Jul (zero_gamma CUMSUM, NDX chain_strikes, zgr absoluto)
+- [[startup-guide]] — Guia de startup
+- [[api-gexbot-referencia]] — Referência técnica (atualizada nesta sessão)

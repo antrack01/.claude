@@ -1,0 +1,44 @@
+Arquivos que eu preciso no repositório
+
+
+
+#
+arquivo
+por que
+
+
+
+1
+sample_gamma_levels_merged_20260715_sample.csv
+O único que mostra QQQ e NQ_NDX pareados. Preciso verificar se ZG_nq / ZG_qqq = 41,16 em todas as linhas ou só nas bugadas — isso decide se o NQ é sempre derivado do QQQ ou só às vezes. Resposta diferente, arquitetura diferente.
+
+
+2
+QQQ_sample.csv e NQ_NDX_sample.csv
+Mesmo dia (25/Jul), 52 colunas cada. Testam a mesma razão em outra data e me deixam comparar coluna a coluna quais níveis são convertidos e quais são nativos. Enviar os dois ou nenhum — separados não servem.
+
+
+3
+NDX_sample.csv
+51 colunas contra 52 dos outros. Deriva de schema entre 16/Jun e 25/Jul é fato de primeira classe, e este arquivo diz se existe um ramo NDX nativo — que seria a fonte correta para o NQ, tornando a conversão via QQQ desnecessária.
+
+
+4
+arquivo novo: invariante_gexoi_57min.csv
+O único bloqueio real do item 1. Especificação abaixo.
+
+
+Especificação do (4), estreito de propósito:
+
+
+
+timestamp, ticker, spot, min_dte, sec_min_dte, strike, gex_oi, iv_call, iv_put
+
+
+gex_oi = posição 2 do elemento do chain_strikes, chain_type=classic, period=full
+iv_call/iv_put = val1/val2 do greeks_strikes, greek_type=gamma, mesmo ciclo (tolerância ±2 s)
+restringir aos 10 strikes com maior |gex_oi| de cada ciclo — a quantização de 2 casas destrói qualquer coisa perto de 0,01
+todos os ciclos do run contíguo de 07-15 (19:02–19:59)
+os dois tickers, NQ_NDX e QQQ, em linhas separadas com o ticker na coluna
+
+Dá ~430 ciclos × 10 strikes × 2 tickers ≈ 8.600 linhas, ~500 KB. Cabe. Com isso eu rodo gex_oi / (Γ·S²) por strike ao longo de 57 min e respondo a pergunta que trava a Fase 1: EXPOSURE_NORMALISER é escalar ou é função de (DTE, hora)? E de graça sai o k(NQ)/k(QQQ), que é o teste independente do GEX_SPOT_EXPONENT = 2 — hoje sustentado por um único dia de overlap.

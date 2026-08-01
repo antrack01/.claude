@@ -1,0 +1,20 @@
+# Ler todas as DLLs Newtonsoft candidatas
+$cands = @(
+  "D:\SPECT\ANÁLISES\ANALISE GAMMA\Niveis Gamma\Newtonsoft.Json.dll",
+  "D:\SPECT\ANÁLISES\ANALISE GAMMA\Niveis Gamma\Gamma Orderbook\Newtonsoft.Json.dll",
+  "D:\SPECT\ANÁLISES\ANALISE GAMMA\Niveis Gamma\NQ GEX Levels\Diversos\Arquivos Ninjatrader\bins\Newtonsoft.Json.dll",
+  "D:\SPECT\ANÁLISES\ANALISE GAMMA\Niveis Gamma\Telegram_gamma_flow_map\DFMAP 2\Newtonsoft.Json.dll",
+  "D:\SPECT\bin\Newtonsoft.Json.dll",
+  "C:\Users\spect\AppData\Local\JetBrains\Installations\dotPeek261\Newtonsoft.Json.dll"
+)
+foreach ($p in $cands) {
+  if (-not (Test-Path $p)) { continue }
+  try {
+    $a = [System.Reflection.AssemblyName]::GetAssemblyName($p)
+    $tok = ([BitConverter]::ToString($a.GetPublicKeyToken()) -replace '-','')
+    $ok = ($a.Version.ToString() -eq "13.0.0.0" -and $tok -eq "30AD4FE6B2A6AEED")
+    Write-Host ("{0} | v{1} | tok {2} | {3}" -f $p, $a.Version, $tok, $(if($ok){"*** V13 OK ***"}else{"nao v13"}))
+  } catch {
+    Write-Host ("{0} | ERRO: {1}" -f $p, $_.Exception.Message)
+  }
+}

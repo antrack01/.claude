@@ -1,0 +1,210 @@
+Agora tenho o quadro completo das três arquiteturas de especialistas.
+  Tenho informação suficiente para a avaliação comparativa final — parei de
+  buscar.
+
+  Avaliação completa: ler NinjaTrader como lemos o TradingView
+
+  O que você tem hoje (NTDataExporter.cs) e por que é limitado
+  Característica: Transporte
+  Seu NTDataExporter: Strategy → arquivo JSON → server.js (porta 7890) lê
+  arquivo
+  TradingView MCP: API direta do app via CDP
+  ────────────────────────────────────────
+  Característica: Latência
+  Seu NTDataExporter: 2s (escreve a cada OnBarUpdate + throttle) + cache
+  500ms
+  TradingView MCP: Tempo real
+  ────────────────────────────────────────
+  Característica: Confiabilidade
+  Seu NTDataExporter: Arquivo (pode staleness, EADDRINUSE já visto no log)
+  TradingView MCP: Estado em memória
+  ────────────────────────────────────────
+  Característica: Indicadores
+  Seu NTDataExporter: Harcodeados EMAs 9/20/50/100 — se mudar no gráfico,
+  não vê
+  TradingView MCP: data_get_study_values descobre tudo dinamicamente
+  ────────────────────────────────────────
+  Característica: Seus indicadores (GEX, ladder, sentiment)
+  Seu NTDataExporter: Lidos do CSV (campo por campo, mapeamento fixo) —
+  duplica dados que o NT já processou
+  TradingView MCP: Lidos direto do gráfico
+  ────────────────────────────────────────
+  Característica: Visão do gráfico (meu problema de hoje)
+  Seu NTDataExporter: ❌ Não tem
+  TradingView MCP: ✅ capture_screenshot
+
+  A limitação central: você monta a Strategy com indicadores fixos no .cs.
+  Adicionar/modificar um estudo exige editar .cs, recompilar no NT,
+  reconfigurar. Não é descoberta dinâmica. E lê o RTI do CSV — redundante,
+  já que os indicadores NT8 (RT_GammaLevels, RT_OptionsSentiment,
+  RetailTraderPointV3) já têm os valores calculados em memória.
+
+  O que os especialistas fazem (3 projetos reais, julho/2026)
+
+  Encontrei 7 repos. Três vencem seus gaps exatamente:
+
+  1. hoquet98/ninjatrader-mcp (fork de Wendigooor/nt-mcp-server) —
+  arquitetura AddOn em vez de Strategy
+  - Usa McpBridgeAddOn : AddOnBase (não Strategy). HTTP HttpListener
+  rodando dentro do próprio NT8 — sem arquivo, sem Node, sem processo
+  externo.
+  - Não precisa de chart aberto, não tem latência de arquivo, não tem
+  conflito de porta Node.
+  - Além de trade/account/bars, faz ** Rosie em tempo de compilação**,
+  backtest e criação de estratégias (Phase 2). Tem RPC de reflexão dev-only  para sondar internals do NT8.
+
+  2. Travis-Clement-Dev/claude-ninjatrader-mcp — resolve os DOIS gaps que
+  nos faltam
+  - Indicadores: é um Indicator (não Strategy), captura OnMarketData e
+  reconstrói orderflow bid/ask — lê direto do feed, escreve snapshot JSON
+  atômico por barra fechada.
+  - Screenshot occlusion-proof (a peça que muda o jogo para mim):
+  var rtb = chart.GetScreenshot(ShareScreenshotType.Window, null);  // API
+  própria do NT8
+  // Via ChartControl.Dispatcher.Invoke  → Direct2D-correct
+  - Isso funciona mesmo com a janela escondida atrás de outras
+  (screen-grab/PrintWindow retorna preto na cadeia DirectX do NT). Eu não
+  consigo ver PNGs, mas você sim eu-Eu consigo analiso os dados
+  estruturados (/footprint, /health, snapshot JSON) e você olha o
+  /screenshot PNG — exatamente o duplo-canal do TradingView
+  (data_get_study_values + capture_screenshot).
+
+  3. ozmnf4/ninjatrader-mcp / Travis-Clement — ambos expõem via MCP (Model
+  Context Protocol, stdio). Esse é o padrão que o Claude Code já fala —
+  assim como o TradingView MCP já está conectado na sua sessão. Uma vez
+  adicionado ao .mcp.json, eu chamaria nt_screenshot, nt_quote,
+  nt_indicators como ferramentas nativas.
+
+  Comparativo das três arquiteturas
+
+  ┌────────────────┬───────────────┬────────────────┬──────────────────┐
+  │                │ NTDataExporte │ AddOn-InProces │ Indicator+HTTP+M │
+  │                │   r (atual)   │  s (hoquet98)  │   CP (Travis)    │
+  ├────────────────┼───────────────┼────────────────┼──────────────────┤
+  │ Componente     │ ❌ Node +     │ ✅ Nenhum (NT8 │ ✅ Python MCP    │
+  │ externo        │ arquivo       │  tem HTTP)     │ (leitura)        │
+  ├────────────────┼───────────────┼────────────────┼──────────────────┤
+  │ Latência       │ ~2s           │ Tempo real     │ Tempo real (por  │
+  │                │               │                │ tick/barra)      │
+  ├────────────────┼───────────────┼────────────────┼──────────────────┤
+  │ Descoberta     │               │ ⚠️  Via         │ ⚠️  Por indicador │
+  │ dinâmica de    │ ❌ Hardcoded  │ reflexão       │  específico      │
+  │ indicadores    │               │                │                  │
+  ├────────────────┼───────────────┼────────────────┼──────────────────┤
+  │ Screenshot occ │ ❌            │ ❌             │ ✅ GetScreenshot │
+  │ lusion-proof   │               │                │                  │
+  ├────────────────┼───────────────┼────────────────┼──────────────────┤
+  │ Padrão Claude  │ ❌ (REST      │ ✅             │ ✅               │
+  │ (MCP)          │ manual)       │                │                  │
+  ├────────────────┼───────────────┼────────────────┼──────────────────┤
+  │ Complexidade   │ Strategy      │ AddOn (mais    │ Indicator +      │
+  │ de instalar    │ simples       │ poderoso)      │ Python           │
+  └────────────────┴───────────────┴────────────────┴──────────────────┘
+
+  A limitação real que todas compartilham (e que importa para VOCÊ)
+
+  Nenhuma das três resolve descoberta automática genérica de valores de
+  indicadores. O TradingView faz isso porque expõe um "Data Window" com
+  todos os valores plotados; o NT8 não expõe isso por API pública de forma
+  genérica — você precisa enumerar os indicadores que quer ler e ler
+  .Value[0] (ou Values[seriesIndex][barsAgo]) de cada um.
+
+  hoquet98 dá a dica:ACCESSO POR REFLEXÃO aos NinjaScriptIndicators
+  instalados. Ou seja: para ler seus 3 indicadores RTI (GammaLevels,
+  OptionsSentiment, RetailTraderPointV3), a rota correta é:
+
+  ▎ Um único AddOn em C# que (a) expõe HTTP/MCP, (b) itera sobre os
+  ▎ indicadores instanciados no chart corrente via reflexão e lê os campos
+  ▎ públicos/plots, e (c) opcionalmente captura o chart via GetScreenshot.
+
+  Isso substitui tanto o CSV-reading quanto o hardcodear EMAs — eu leria o
+  que realmente está plotado no seu gráfico NT8, igual ao chart_get_state +  data_get_study_values do TradingView.
+
+  Minha recomendação
+
+  A evolução óbvia e de baixo risco é híbrida:
+
+  1. Curto prazo (mainter o que existe + tapa os gaps): adicionar ao
+  NTDataExporter.cs:
+    - Leitura dos 3 indicadores RTI por nome via ChartObjects/reflexão (lê
+  Value[0] direto da instância no chart — elimina o caminho CSV e dá tempo
+  real).
+    - Um endpoint /api/screenshot que use chart.GetScreenshot +
+  Dispatcher.Invoke (copia do Travis). Isso me dá a visão que não tenho.
+    - Trocar o Node server.js por HTTP direto no AddOn (elimina EADDRINUSE,  latência de arquivo, processo Node).
+  2. Médio prazo (padrão de especialista): converter de Strategy → AddOn
+  (modeleado em hoquet98/McpBridgeAddOn.cs), expor como MCP server (stdio)
+  e adicionar ao seu .mcp.json — então nt_* viram tools nativas do Claude
+  Code, idêntico ao TradingView.
+
+  Não existe solução "fácil" mágica que leia genericamente todos os
+  indicadores de qualquer chart NT8 — o NT8 não expõe isso. Mas ler os
+  indicadores por nome que você já sabe que importa é trivial e resolve 95%  do seu caso prático, especialmente porque seu objetivo é comparar NQ GEX
+  no NT8 vs o servidor local.
+
+  ---
+  Como quer proceder?
+  adicionar ao seu .mcp.json — então nt_* viram tools nativas do Claude Code,
+  idêntico ao TradingView.
+
+  Não existe solução "fácil" mágica que leia genericamente todos os indicadores de  qualquer chart NT8 — o NT8 não expõe isso. Mas ler os indicadores por nome que
+  você já sabe que importa é trivial e resolve 95% do seu caso prático,
+  especialmente porque seu objetivo é comparar NQ GEX no NT8 vs o servidor local.
+
+  ---
+  Como quer proceder?
+
+  1. Receitar o patch no NTDataExporter.cs agora — endpoint /api/screenshot
+  (GetScreenshot) + leitura dos 3 indicadores RTI por nome (sem CSV), mantendo o
+  server.js existente. Mais rápido, menor risco.
+  2. Migrar a arquitetura para AddOn+MCP (modelo hoquet98/Travis) — mais poderoso,  alinha com os especialistas, mas é uma reescrita maior e precisa configurar
+  .mcp.json.
+  3. Primeiro só o screenshot (o gap que sentiu hoje) — menor incremento.
+
+  Pode me dizer qual prefere, ou se quer que eu valide mais algum repo específico
+  dos 7 antes de decidir?
+
+  Fontes: hoquet98/ninjatrader-mcp (https://github.com/hoquet98/ninjatrader-mcp) ·  Travis-Clement-Dev/claude-ninjatrader-mcp
+  (https://github.com/Travis-Clement-Dev/claude-ninjatrader-mcp) ·
+  ozmnf4/ninjatrader-mcp (https://github.com/ozmnf4/ninjatrader-mcp)
+
+✻ Brewed for 5m 19s
+
+※ recap: Meta: ler dados do NinjaTrader 8 (seus indicadores RTI + gráfico) com a   mesma fluidez que lemos o TradingView. Tarefa atual: avaliar ampliar o 
+  NTDataExporter.cs comparando com soluções de especialistas. Próximo passo:   escolher 1) patch incremental no exportador, 2) migrar para AddOn+MCP, ou 3) só 
+  adicionar screenshot.
+
+❯ cmoeçamos com a 1                                                               
+
+● Perfeito. Antes de mexer no .cs, preciso conhecer exatamente os 3 indicadores
+  RTI que vou ler — nomes de classes, campos públicos e como o NT expõe uma
+  instância de indicador instanceada no chart. Sem isso eu escrevo reflexão cega.
+
+  Listed 1 directory (ctrl+o to expand)
+
+● Bash(ls "D:/SPECT/tools/nt-data-exporter/" -la; echo "---"; tasklist 2>/dev/null      | grep -iE "NinjaTrader|node" | head -20; echo "--- netstat 7890 ---";
+      netstat -ano…)
+  ⎿  total 48
+     drwxr-xr-x 1 spect 197609     0 May 28 22:20 .
+     drwxr-xr-x 1 spect 197609     0 Jul 16 18:35 ..
+     … +22 lines (ctrl+o to expand)
+● Boa confirmação: NinjaTrader não está rodando agora, a porta 7890 está livre e
+  chart_data.json tem dados de 16/Jul. Vou ler os 3 indicadores RTI para descobrir
+  os nomes das classes e os campos públicos — preciso disso para escrever a
+  leitura por reflexão. Vou ler o início de cada um (declaração de classe +
+  propriedades públicas).
+  
+  Searched for 3 patterns (ctrl+o to expand)
+❯ espere                                                                          
+● Pausando aqui. 🟡
+
+  Esperei — parei a investigação dos indicadores. Não fiz nenhuma alteração nos
+  arquivos.
+
+  Até agora coletei (não escrevi nada nos seus arquivos):
+  - Nomes das 3 classes: RT_GammaLevels_Local (L34), RT_OptionsSentiment_Local
+  (L25), RetailTraderPointV3_Local (L26)  - Suas propriedades públicas (ServerUrl, CsvPath, Ticker, PriceMul, plots
+  CallValue/PutValue, etc.)
+  Quando quiser retomar, me diga. O que houve?
+
+✻ Crunched for 56s

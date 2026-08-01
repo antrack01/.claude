@@ -1,0 +1,9 @@
+{
+  "id": "4",
+  "subject": "Mover rti-proxy/captured (api_response cruas)",
+  "description": "Mover os 454 api_response_*.json (9,3 GB) de tools/rti-proxy/captured para capturas-api/snapshots-rti ou subpasta própria, preservando json_extraidos.",
+  "activeForm": "Movendo api_response cruas",
+  "status": "completed",
+  "blocks": [],
+  "blockedBy": []
+}

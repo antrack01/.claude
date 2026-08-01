@@ -1,0 +1,54 @@
+---
+name: cboe-server-reconstrucao
+description: Contexto sobre a reconstrução do cboe_server_v2.py para replicar a API do GexBot
+metadata: 
+  node_type: memory
+  type: project
+  originSessionId: 25b53377-5b58-4226-9fbe-f41b518d88ec
+---
+
+## Contexto: Reconstrução do cboe_server_v2
+
+### Status atual
+O `cboe_server_v2_LIVE_20260715.py` (em `D:\SPECT\GBX-ORIGIN-V3\`) é o servidor local que deveria replicar a API do GexBot (`134.209.228.88:8080`) para os indicadores NinjaTrader _Local. **Não replica corretamente** — 3 meses de tentativas sem sucesso.
+
+### O que foi decidido na sessão anterior (16/Jul/2026)
+- **REAPROVEITAR** a infraestrutura existente (HTTP server, OpenBB/CBOE connection, CSV writer)
+- **REESCREVER** o núcleo de cálculos do zero, sem viés das tentativas anteriores
+- **NÃO** mexer no cboe_server_v2.py durante a fase de implementação dos indicadores
+
+### Causa raiz estrutural do problema
+A API real usa WebSocket + Protobuf + Zstandard com atualizações a cada ~5s. O CBOE via OpenBB oferece snapshots a cada 60s+. O FlowCalculator foi projetado para streaming em tempo real, não para snapshots espaçados. (fonte: STATUS.md, confirmado por quant-python-sockets)
+
+### O que o servidor atual tem de bom (manter)
+- Classe HTTP handler, parsing de query, endpoints (action=data, action=poll, action=validate)
+- Conexão OpenBB CBOE: fetch_cboe_chain() funciona
+- Escrita CSV: write_csv() madura e testada
+- Estrutura de camadas (DESIGN.md, 6 camadas)
+- Função _zero_cross_x de interpolação bem escrita
+- prepare_chain com tratamento de NaN e put_delta negativo
+
+### O que precisa ser refeito/adicionado
+- **chain_strikes** tabela (ClassicStrikes, StateStrikes)
+- **greeks_strikes** tabela (DeltaStrikes, GammaStrikes, VannaStrikes, CharmStrikes)
+- Core de cálculos de GEX/DEX sem CONTRACT_MULT/NET_GEX_MULT (confirmado pela spec que são sint32 sem escala monetária)
+- FlowCalculator: adaptado para snapshots espaçados
+
+### Documentação de referência
+- `D:\SPECT\RTI-Local\Projeto new server\SPEC (4).md` — contrato completo, definições, anti-patterns
+- `D:\SPECT\RTI-Local\Projeto new server\DESIGN.md` — arquitetura em 6 camadas
+- `D:\SPECT\GBX-ORIGIN-V3\cboe_server_v2_LIVE_20260715.py` — servidor atual
+- `D:\SPECT\GBX-ORIGIN-V3\gexbot.spec3.yaml` — spec oficial da API
+- JSONs capturados da API em `D:\SPECT\GBX-ORIGIN-V3\proxy_dumps\captures\`
+
+### Arquivos capturados da API
+- `D:\SPECT\GBX-ORIGIN-V3\proxy_dumps\captures\indicator_api_action_poll_hwid_*.json`
+- `D:\SPECT\ANÁLISES\ANALISE GAMMA\Project Gamma\RT V3\Request_Response_timming RT.txt`
+
+### Regra
+Esta fase está PAUSADA. Primeiro os indicadores funcionarem, depois o servidor.
+Não modificar o cboe_server_v2.py sem autorização.
+
+**Why:** Discussão na sessão de 16/Jul concluiu que tentar arrastar erros antigos por 3 meses não funcionou. A abordagem correta é reescrever o núcleo de cálculos mantendo a infraestrutura, usando apenas os JSONs capturados da API como referência (sem viés das tentativas anteriores).
+
+**How to apply:** Quando for retomado, começar lendo SPEC.md, DESIGN.md, os JSONs de capture, e o gexbot.spec3.yaml. Ignorar descrições de patches rejeitados e sessões antigas de diagnóstico para não criar viés. O formato exato dos dados está nos JSONs capturados.

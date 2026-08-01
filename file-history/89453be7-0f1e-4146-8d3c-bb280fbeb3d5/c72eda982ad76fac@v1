@@ -1,0 +1,131 @@
+---
+name: cboe-server-v2
+description: Projeto cboe_server_v2 — substituto local API GexBot
+status: em desenvolvimento
+ultima-atualizacao: 2026-07-22 12:30 BRT
+---
+
+# Projeto: cboe_server_v2
+
+## Descrição
+Servidor HTTP local que replica o contrato da API GexBot (gexbot.com)
+usando OpenBB CBOE como fonte de dados de opções. Serve dados para
+indicadores NinjaTrader (RT_GammaLevels, RT_OptionsSentiment).
+
+## Diretório
+`D:\SPECT\RTI-Local\novo-servidor\cboe_server_v2.py`
+
+## Status (22/Jul/2026 12:30 BRT)
+✅ Servidor estável: ~2.750 linhas, ~50 funções, compila OK
+✅ NDX real para flows do NQ_NDX (249× melhor que QQQ scaling)
+✅ Calibração empírica zgr (ZGR_CALIB = 19.3)
+✅ Vanna dealer perspective (sinal zcvr corrigido)
+✅ Chain_strikes com major_* e sum_* (Ladder do NT funcional)
+✅ Flow sign negation (OptionsSentiment alinhado com API)
+✅ Poll bug corrigido (timestamp ISO)
+✅ Update_dataset não polui orderflow com vazios
+✅ Captura_dupla com since_ts fixo + comparação por ticker
+
+**API GexBot**: Licença `RT-54AE5B` — pode estar offline (expirou 22/Jul)
+
+---
+
+## Correções Aplicadas — Histórico Completo
+
+### Sessão 20/Jul — Formatação CSV, chain_strikes, greeks_strikes
+- ✅ CSV header padronizado com 52 campos
+- ✅ chain_strikes com net_gex_oi/net_gex_vol dealer perspective
+- ✅ greeks_strikes com gamma net_val = call_val - put_val
+- ✅ NQ scaling de valores (chain_strikes × ratio, greeks_strikes × ratio)
+
+### Sessão 21/Jul (manhã) — Fórmulas, dexoflow, dealer store
+- ✅ **zgr/zcvr/ogr/ocvr**: exposições ABSOLUTAS (NÃO delta EMA)
+- ✅ **gexoflow/dexoflow/cvroflow**: ativados via df_raw no update()
+- ✅ **one_\* flows**: valores reais (NÃO hardcoded "0")
+- ✅ **_classify_stk_side**: last_trade_price adicionado
+- ✅ Código morto removido (`_smooth_zgr`, `_prev_gamma_*`, `_zero_flow`)
+
+### Sessão 21/Jul (tarde) — NDX real, calibração, zero_gamma volume-based
+- ✅ **zero_gamma**: OI-based → Volume-based (calc_structural_levels)
+- ✅ **z_mlgamma/z_msgamma**: volume-based (net_gex_vol_arr)
+- ✅ **VEX**: vanna_BS → IV collapse (`_norm_pdf(d1) * d2`)
+- ✅ **chain_strikes**: net_gex_oi/net_gex_vol = call - put (dealer perspective)
+- ✅ **NQ scaling**: GEX × ratio, DEX × 0.2 × ratio
+- ❌ **CALIB_NQ**: Implementado mas não funcionava (CSV pre-load bug)
+- ❌ **NDX real fetch**: Implementado mas removido (QQQ tem mais volume)
+
+### Sessão 22/Jul (manhã) — Testes mercado real, calibração final, NDX real
+- ✅ **Bug poll**: int() em timestamp ISO corrigido
+- ✅ **Vanna dealer perspective**: sinais invertidos em _calc_exposures
+- ✅ **ZGR calibração**: fator empírico 19.3× (da captura dupla)
+- ✅ **NDX real reimplementado**: flows/DEX/greeks do NDX, levels via QQQ
+- ✅ **Chain_strikes major_\***: major_pos_vol, major_neg_vol, sum_gex_vol, sum_gex_oi
+- ✅ **Flow sign negation**: gexoflow/dexoflow/cvroflow negados
+- ✅ **Update_dataset**: skip if of_data vazio
+- ✅ **Captura_dupla**: since_ts fixo, comparação por ticker
+
+---
+
+## Fórmulas Validadas
+```
+GEX = gamma_BS × OI × S × 0.01                         ✅ (site GexBot confirma)
+VEX = φ(d₁) × d₂                                        ✅ (IV collapse, NÃO vanna_BS)
+CEX = -γ × d₂ / (2√T)                                   ✅
+DEX (agg) = Σ(delta × OI)                               ✅ dealer perspective
+DEX (net) = Σ(delta × volume)                           ✅ SEM CONTRACT_MULT na escala
+zgr/zcvr = Σ(exposições absolutas)                      ✅ NÃO delta/EMA
+gexoflow = imbalance(buy_gex - sell_gex) × scale        ✅ volume-imbalance based
+```
+
+## NQ Scaling (via QQQ)
+```
+ratio = RATIO_NDX_QQQ_FALLBACK (41.155)
+PRICE × ratio           (zero_gamma, z_mlgamma)          ✅ 0.4% erro vs NDX real
+FLOW_RATIO = 5.5         (fallback quando NDX offline)
+ZGR_CALIB = 19.3         (calibração empírica de magnitude)
+```
+
+## Arquitetura — Ciclo de Refresh (60s)
+```
+1. Fetch QQQ chain (~5s)
+2. prepare_chain + cálculos GEX/DEX/flows (~20s) 
+3. write_csv("QQQ") com zgr calibrado
+4. Fetch NDX chain (~5s)  ← NOVO
+5. prepare_chain + FlowCalculator NDX (~20s) ← NOVO
+6. write_csv("NQ_NDX") com levels QQQ-scaled + flows NDX real
+7. chain_strikes/greeks_strikes via QQQ scaling
+8. update_dataset (CSV data → dataset em memória)
+```
+
+## Endpoints
+| Endpoint | Status | Descrição |
+|----------|--------|-----------|
+| `action=validate` | ✅ | Health check |
+| `action=data&tables=orderflow` | ✅ | 52 campos, zgr calibrado |
+| `action=data&tables=classic_majors` | ✅ | major+ e major- |
+| `action=data&tables=state_majors` | ✅ | |
+| `action=data&tables=chain_strikes` | ✅ | major_\* e sum_\* adicionados |
+| `action=data&tables=greeks_strikes` | ✅ | delta, gamma, vanna, charm |
+| `action=data&tables=greeks_majors` | ✅ | |
+| `action=data&tables=chain_levels` | ✅ | |
+| `action=poll` | ✅ | Bug ISO timestamp corrigido |
+| `action=reload` | ✅ | Força recarga |
+
+## Arquivos do Projeto
+- `D:\SPECT\RTI-Local\novo-servidor\cboe_server_v2.py` — Servidor principal
+- `D:\SPECT\RTI-Local\novo-servidor\captura_dupla.py` — Captura comparativa (atualizado 22/Jul)
+- `D:\SPECT\RTI-Local\novo-servidor\teste_ndx_vs_qqq.py` — Teste NDX vs QQQ (novo 22/Jul)
+- `D:\SPECT\RTI-Local\novo-servidor\validador_estrutural.py` — Validador
+- `D:\SPECT\RTI-Local\novo-servidor\validar_numerico.py` — Validador numérico
+
+## Dependências
+- Python 3.11+
+- OpenBB (`openbb[all]`)
+- pandas, numpy, scipy (spline)
+- Nenhuma dependência externa de API
+
+## Sessões Relacionadas
+- [[sessao-22jul2026-resume]] — Ponto de retomada 22/Jul
+- [[sessao-21jul2026-resume]] — Ponto de retomada 21/Jul
+- [[sessao-21jul2026-parte2]] — Sessão tarde 21/Jul
+- [[sessao-20jul2026-resumo]] — Sessão 20/Jul

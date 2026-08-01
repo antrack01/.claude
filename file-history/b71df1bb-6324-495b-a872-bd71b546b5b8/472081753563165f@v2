@@ -1,0 +1,22 @@
+{
+  "env": {
+    "ANTHROPIC_API_KEY": "sk-bc57b96945fad4ad-6e26bf-8fb58cea",
+    "ANTHROPIC_BASE_URL": "http://localhost:20128",
+    "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC": "1",
+    "ANTHROPIC_DEFAULT_OPUS_MODEL": "nvidia/deepseek-ai/deepseek-v4-flash",
+    "ANTHROPIC_DEFAULT_SONNET_MODEL": "nvidia/z-ai/glm-5.2",
+    "ANTHROPIC_DEFAULT_HAIKU_MODEL": "nvidia/openai/gpt-oss-20b",
+    "ANTHROPIC_MODEL": "nvidia/z-ai/glm-5.2",
+    "ANTHROPIC_SMALL_FAST_MODEL": "nvidia/openai/gpt-oss-20b",
+    "ANTHROPIC_AUTH_TOKEN": "sk-bc57b96945fad4ad-6e26bf-8fb58cea"
+  },
+  "model": "haiku",
+  "statusLine": {
+    "type": "command",
+    "command": "node \"C:\\Users\\spect\\.claude\\statusline.js\""
+  },
+  "effortLevel": "high",
+  "skipWorkflowUsageWarning": true,
+  "theme": "dark",
+  "switchModelsOnFlag": false
+}

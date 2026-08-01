@@ -1,0 +1,41 @@
+---
+name: nt-bridge-spot-futuro
+description: "Pendência: implementar acesso direto ao spot NQ do NinjaTrader (Rithmic) para substituir YFinance"
+metadata: 
+  node_type: memory
+  type: project
+  date: 2026-07-23
+  originSessionId: 3b1c1b71-2716-415a-a7cf-e81bae711d85
+  modified: 2026-07-23T02:07:19.679Z
+---
+
+# Pendência: Acesso Direto ao Spot NQ do NinjaTrader
+
+## Contexto
+Implementado `get_nq_spot()` com YFinance como fonte primária (23/Jul). Próximo passo: criar acesso direto ao spot do NinjaTrader via Rithmic, eliminando dependência de yfinance.
+
+## Por que fazer
+- YFinance tem ~10min de delay (embora para refresh de 60s seja aceitável)
+- Rithmic/NT Bridge fornece tick-by-tick real-time
+- Elimina dependência externa (Yahoo pode rate-limitar)
+
+## Como fazer
+O indicador **NTDataExporter.cs** já existe em:
+`C:\Users\spect\Documents\NinjaTrader 8\bin\Custom\Strategies\NTDataExporter.cs`
+
+Ele exporta `chart_data.json` com `currentPrice.last` (Close[0] do chart NT).
+O arquivo de saída fica em `D:\SPECT\nt-data\chart_data.json`.
+
+**O que precisa ser feito:**
+1. Verificar se NTDataExporter compila sem erros no NinjaScript Editor
+2. Colocar o indicador em um chart NQ no NinjaTrader
+3. Configurar WriteIntervalSeconds para ~1s
+4. A função `get_nq_spot_from_bridge()` no `cboe_server_v2.py` já lê o `chart_data.json` — só precisa do arquivo sendo atualizado
+
+## Alternativa mais simples
+Criar um script Python separado (ex: `nt_spot_bridge.py`) que:
+- Conecta à porta 7890 do NT (NTDataExporter bridge)
+- Lê o tick de preço do NQ
+- Escreve em `tv_spot.json` (formato que o servidor já entende)
+
+**Related:** [[cboe-server-v2]] — o servidor tem fallback pronto

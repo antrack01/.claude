@@ -1,0 +1,9 @@
+{
+  "id": "3",
+  "subject": "Tarefa B — Especificar e gerar novo cboe_server_v?.py",
+  "description": "Recomendar nome, especificação técnica completa, incorporar 17 requisitos do contrato Parte 7 + regras duras, escrever código (esqueleto completo com funções críticas), lista de riscos",
+  "activeForm": "Executando Tarefa B (novo servidor)",
+  "status": "pending",
+  "blocks": [],
+  "blockedBy": []
+}

@@ -1,0 +1,261 @@
+# PLANO.md — Plano de Implementação
+**Data:** 17/Jul/2026
+**Workstation:** SPECT
+**Projeto:** Novo cboe_server_v2 — Núcleo de Cálculos
+
+---
+
+## Princípios
+
+1. **Reaproveitar** infraestrutura periférica (HTTP, OpenBB, CSV) sem modificações
+2. **Reescrever** núcleo de cálculos do zero — sem viés das tentativas anteriores
+3. **Não ler** código antigo de `_calc_exposures`, `calc_gex_levels`, FlowCalculator durante a implementação
+4. **Validar** cada campo contra os JSONs capturados da API real
+5. **Diretório:** `D:\SPECT\RTI-Local\novo-servidor\`
+
+---
+
+## FASE 0 — Fundação (Scaffold + Infraestrutura)
+**Objetivo:** Criar o arcabouço do novo servidor com tudo que vamos reaproveitar do original, mas sem lógica de cálculo.
+
+### Tarefas:
+- [ ] Copiar do `cboe_server_v2` original apenas:
+  - Imports, constantes globais, logging
+  - `fetch_cboe_chain()` — inalterado
+  - `prepare_chain()` — inalterado
+  - `_norm_pdf()`, `_zero_cross_x()` — funções matemáticas
+  - `CBOEServerHandler` — todo o HTTP handler (inalterado)
+  - `main()` — entry point (inalterado)
+  - `write_csv()` — mas remover lógica de `one_levels_override` (será externalizada)
+  - `update_dataset()` — expandir para incluir chain_strikes / greeks_strikes
+  - `update_sample_gamma_csv()`
+- [ ] Expandir `dataset{}` global para incluir `chain_strikes` e `greeks_strikes`
+- [ ] Expandir HTTP handler para servir `chain_strikes` e `greeks_strikes` em action=data e action=poll
+- [ ] Criar stubs vazios para TODAS as funções de cálculo (retornam dict vazio)
+- [ ] **Critério de aceite:** `python cboe_server_v2.py --help` funciona, `curl /validate` responde
+
+---
+
+## FASE 1 — Cálculo de DEX (agg_dex, net_dex)
+**Objetivo:** Implementar DEX com a convenção de sinal correta da API real e separação agg vs net.
+
+### Análise necessária:
+- API: `agg_call_dex = -987.36` (negativo), `agg_put_dex = 1272.65` (positivo)
+- API: `net_dex = net_call_dex + net_put_dex`, NÃO agg_call_dex + agg_put_dex
+- Servidor atual: ambos errados (sinal invertido, net_dex é alias de agg_dex)
+
+### Tarefas:
+- [ ] Implementar `calc_dex_levels(df, spot, dte_filter=None) -> dict`
+  - `agg_call_dex = sum(call_delta * call_oi)` — sem CONTRACT_MULT, sinal da API
+  - `agg_put_dex = sum(put_delta * put_oi)` — sem CONTRACT_MULT, sinal da API
+  - `net_call_dex` / `net_put_dex` — verificar se são subset diferente (ex: só OTM?)
+  - `net_dex = net_call_dex + net_put_dex`
+- [ ] Validar contra API real: comparar razão entre agg_call_dex e agg_put_dex
+- [ ] Repetir para `one_*` fields (All-DTE)
+
+### Critério de aceite:
+```python
+dex = calc_dex_levels(df_qqq, spot_qqq, dte_filter=0)
+assert dex["agg_call_dex"] < 0     # API mostra negativo
+assert dex["agg_put_dex"] > 0      # API mostra positivo
+assert abs(dex["net_dex"]) < abs(dex["agg_call_dex"]) + abs(dex["agg_put_dex"])
+```
+
+---
+
+## FASE 2 — Cálculo de GEX (níveis, walls, zero_gamma)
+**Objetivo:** Implementar GEX levels com escala correta (sem CONTRACT_MULT) e sinal correto.
+
+### Análise necessária:
+- `put_gex` = NEGATIVO (dealers short gamma)
+- `net_gex_vol` = `sum(call_gex_vol) - sum(abs(put_gex_vol))`
+- CONTRACT_MULT=100 causa superestimativa de 100×
+- API real: sem multiplicador para campos de gex (apenas OI scaling)
+
+### Tarefas:
+- [ ] Implementar `calc_walls(df, mult) -> dict` — mult opcional (default 1.0, não CONTRACT_MULT)
+- [ ] Implementar `calc_gex_curve_levels(df, spot_ref) -> dict`
+  - Filtro ±15% do spot antes do zero crossing
+  - `gamma_flip_dinamico` via interpolação linear
+- [ ] Implementar `calc_structural_levels(df, spot_ref) -> dict`
+  - Percentil 0.20 sobre subset ±15%
+  - `zero_gamma` via zero crossing do cumsum GEX
+- [ ] Implementar `calc_gex_levels(df, spot, dte_filter) -> dict`
+  - Agrega walls, curve, structural
+  - `net_gex` sem NET_GEX_MULT (ou com NET_GEX_MULT=1.0?)
+  - `z_mlgamma` / `z_msgamma` — strikes de max/min net_gex
+  - `mpos_vol` / `mneg_vol` — strikes de max/min net_gex_vol
+
+### Critério de aceite:
+```python
+gex = calc_gex_levels(df_qqq, spot_qqq, dte_filter=0)
+assert gex["zero_gamma"] > 0
+assert abs(gex["zero_gamma"] - spot_qqq) / spot_qqq <= 0.15
+assert gex["z_mlgamma"] != gex["z_msgamma"]
+```
+
+---
+
+## FASE 3 — Cálculo Overnight (one_* fields)
+**Objetivo:** Implementar níveis All-DTE independentes dos níveis 0DTE.
+
+### Tarefas:
+- [ ] Implementar `calc_overnight_levels(df_full, spot) -> dict`
+  - `o_mlgamma`, `o_msgamma` — calculados com TODA a chain (dte_filter=None)
+  - `one_mcall`, `one_mput` — walls All-DTE
+  - `one_agg_call_dex`, `one_agg_put_dex`, `one_net_dex` — DEX All-DTE
+
+### Critério de aceite:
+```python
+o = calc_overnight_levels(df_qqq, spot_qqq)
+if n_expirations > 1:
+    assert o["o_mlgamma"] != z["z_mlgamma"], "o_mlgamma cópia de z_mlgamma"
+```
+
+---
+
+## FASE 4 — FlowCalculator (zgr, zcvr, gexoflow, etc.)
+**Objetivo:** Implementar flows temporais sem CONTRACT_MULT/NET_GEX_MULT, adaptados para snapshots de 60s.
+
+### Análise necessária:
+- API real: campos sint32, sem multiplicador
+- Servidor atual: aplica CONTRACT_MULT + NET_GEX_MULT, causa explosão de zcvr (±1.27M vs ±2000)
+- Gap temporal: 60s vs 5s — deltas serão naturalmente maiores
+- Solução: sem multiplicador, clamp suave, gap guard (MAX_VALID_GAP_SECONDS)
+
+### Tarefas:
+- [ ] Implementar `FlowCalculator.__init__()` — estado vazio
+- [ ] Implementar `FlowCalculator._calc_exposures(df, spot) -> dict`
+  - Gamma exposure bruto (sem multiplicador)
+  - Vanna exposure via BS (sem multiplicador)
+  - DEX exposure (sem multiplicador)
+  - Excluir strikes com gamma_is_bs=True (gamma BS instável com spot 60s)
+- [ ] Implementar `FlowCalculator.update(df, spot) -> dict`
+  - Delta entre ciclos SEM NET_GEX_MULT (ou NET_GEX_MULT=1.0)
+  - Gap guard: reset se gap > 180s
+  - `zgr`, `ogr`, `zcvr`, `ocvr` — flows primários
+  - `gexoflow`, `cvroflow`, `dexoflow` — segunda derivada
+- [ ] Validar grandeza: zgr entre -200 e +800, zcvr entre -2000 e +2000
+
+### Critério de aceite:
+```python
+fc = FlowCalculator()
+f1 = fc.update(df, spot)  # primeiro ciclo → tudo 0
+f2 = fc.update(df, spot)  # segundo ciclo → flows não-zero
+assert abs(f2.get("zgr", 0)) < 5000
+assert abs(f2.get("zcvr", 0)) < 20000
+```
+
+---
+
+## FASE 5 — Second-Order Greeks (zvanna, zcharm, etc.)
+**Objetivo:** Implementar vanna e charm sem multiplicador monetário.
+
+### Tarefas:
+- [ ] Implementar `calc_second_order_greeks(df, spot) -> dict`
+  - `zvanna`, `zcharm` (0DTE)
+  - `ovanna`, `ocharm` (All-DTE)
+  - Sem CONTRACT_MULT nos somatórios
+  - Excluir strikes BS (gamma_is_bs)
+
+### Critério de aceite:
+```python
+g = calc_second_order_greeks(df_qqq, spot_qqq)
+assert all(math.isfinite(v) for v in g.values())
+```
+
+---
+
+## FASE 6 — chain_strikes (tabela por strike)
+**Objetivo:** Gerar a tabela chain_strikes com dados por strike individual para o indicador V3 Local.
+
+### Tarefas:
+- [ ] Implementar `build_chain_strikes(df, spot, period, chain_type) -> dict`
+  - Agregar por strike: net_gex_oi, net_gex_vol
+  - Sub-array: [call_gex, put_gex, call_dex, put_dex, net_dex]
+  - chain_type="classic" (all OI) e "state" (subset ~25%)
+  - period="zero" (0DTE) e "full" (All-DTE)
+  - strikes_json = lista de [strike, net_gex_oi, net_gex_vol, sub_array]
+  - Campos agregados: zero_gamma, major_pos/neg_vol/oi, sum_gex_vol/oi
+- [ ] Wire up em `fetch_and_write()` — gerar chain_strikes para cada período
+
+### Critério de aceite:
+```python
+cs = build_chain_strikes(df_0dte, spot, "zero", "classic")
+assert "strikes_json" in cs
+assert len(json.loads(cs["strikes_json"])) > 50
+```
+
+---
+
+## FASE 7 — greeks_strikes (gregos por strike)
+**Objetivo:** Gerar a tabela greeks_strikes para o indicador V3 Local.
+
+### Tarefas:
+- [ ] Implementar `build_greeks_strikes(df, spot, greek_type, period) -> dict`
+  - Para cada greek_type: "delta", "gamma", "vanna", "charm"
+  - Calcular valor por strike para call/put/net
+  - strikes_json = [strike, call_val, put_val, net_val, [0dte, 1dte, full], 0, null]
+  - period="zero" (apenas — gregos não se somam entre DTEs)
+- [ ] Wire up em `fetch_and_write()`
+
+### Critério de aceite:
+```python
+gs = build_greeks_strikes(df_0dte, spot, "gamma", "zero")
+assert "strikes_json" in gs
+```
+
+---
+
+## FASE 8 — Integração e Teste Fim-a-Fim
+**Objetivo:** Verificar o sistema completo contra os JSONs capturados da API real.
+
+### Tarefas:
+- [ ] Servidor rodando com todos os cálculos
+- [ ] Comparar cada campo do orderflow contra API real
+- [ ] Validar chain_strikes e greeks_strikes contra capturas
+- [ ] Verificar sample_gamma_levels.csv com dados de ambos tickers
+- [ ] Testar com indicador RetailTraderPointV3_Local no NinjaTrader
+- [ ] **Critério de aceite global:**
+  - [ ] `curl /validate` → `{"status":"ok"}`
+  - [ ] `zero_gamma` QQQ dentro de ±15% do spot QQQ
+  - [ ] `zgr` QQQ entre -200 e +800
+  - [ ] `zcvr` QQQ entre -2000 e +2000
+  - [ ] `o_mlgamma` ≠ `z_mlgamma`
+  - [ ] chain_strikes com strikes_json de 100+ strikes
+  - [ ] greeks_strikes com 4 greek_types
+
+---
+
+## Ordem de Execução
+
+```
+FASE 0 → Fundação (scaffold + infraestrutura)
+FASE 1 → DEX (agg_dex, net_dex)           ← base para validação de sinal
+FASE 2 → GEX (níveis, walls, zero_gamma)  ← núcleo dos cálculos
+FASE 3 → Overnight (one_* fields)         ← independente da FASE 2
+FASE 4 → FlowCalculator                   ← depende de FASE 2 (gamma_exp)
+FASE 5 → Second-Order Greeks              ← depende de FASE 2 (df preparado)
+FASE 6 → chain_strikes                    ← depende de FASE 2+3 (níveis por strike)
+FASE 7 → greeks_strikes                   ← depende de FASE 5 (gregos por strike)
+FASE 8 → Integração Final                 ← depende de todas
+```
+
+Cada fase = ~1 sessão de implementação (estimativa: ~4-6h total para todas as fases).
+
+---
+
+## Anti-Patterns (NUNCA fazer)
+
+1. ❌ Usar CONTRACT_MULT nos cálculos de GEX/DEX internos
+2. ❌ Usar NET_GEX_MULT nos flows (a menos que validado contra API)
+3. ❌ Assumir sinal DEX sem verificar contra capturas da API
+4. ❌ Assumir que net_dex = agg_dex (separar agg de net)
+5. ❌ Copiar código de _calc_exposures do servidor antigo
+6. ❌ Copiar lógica de one_levels_override do write_csv antigo
+7. ❌ Usar closures dentro de fetch_and_write()
+8. ❌ Importar NDX CBOE (~21k) para calcular níveis NQ
+
+---
+
+*Documento v1.0 — 17/Jul/2026 | Workstation: SPECT*

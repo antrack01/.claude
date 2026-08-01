@@ -1,0 +1,128 @@
+---
+name: cboe-server-v2
+description: Projeto cboe_server_v2/v3 — substituto local API GexBot
+status: em desenvolvimento
+ultima-atualizacao: 2026-07-24 22:00 BRT
+versao: 1.7
+---
+
+# Projeto: cboe_server_v2 / v3
+
+## Descrição
+Servidor HTTP local que replica o contrato da API GexBot (gexbot.com)
+usando OpenBB CBOE como fonte de dados de opções. Serve dados para
+indicadores NinjaTrader (RT_GammaLevels, RT_OptionsSentiment, RT_Ladder).
+
+**Diretório**: `D:\SPECT\RTI-Local\novo-servidor\barchart_integration\cboe_server_v3.py`
+
+---
+
+## Status Atual (24/Jul/2026 22:00 BRT) — v3.1
+
+### ✅ Funcional e validado (NÃO ALTERAR)
+- Server HTTP em `http://127.0.0.1:8081/indicator-api`
+- Ciclo QQQ: fetch CBOE → prepare → GEX/DEX/flows → write_csv → chain_strikes
+- Ciclo NQ_NDX: NDX real (chain_strikes + flows/DEX) + QQQ scaling (níveis)
+- Poll endpoint com filtro `since_ts`
+- Reload via `threading.Event` (interrompe sleep)
+- Todos os tipos: id=int, timestamp=int, spot=float, datetime/date=str
+- strikes_json como string (NT ParseFlatJson fix)
+- NetValue normalizado para pixels [-200, 200]
+- greeks_strikes com inner array [0,0,0] + extra + None (7 elementos)
+- Entry swap: entry[1]=net_gex_vol, entry[2]=net_gex_oi
+- Cache NQ spot (yfinance com fallback de 120s)
+- zgr/zcvr = exposições ABSOLUTAS (NÃO deltas)
+- zero_gamma via CUMSUM + all DTEs + clamp 3%
+- Chain_strikes NQ via NDX (step $8.3, 136 strikes em ±2%)
+- Sint32 scale: **dentro de build_chain_strikes** (GEX/9, DEX/113) ✅
+- **Filtro strikes ±2% do spot** no ladder ✅
+- **zgr calibrado**: QQQ=/9, NDX=/0.9 (orig zgr ≈ 10× ogr) ✅
+- **NT8 indicadores analisados**: ladder só lê inner[0], sentiment usa GammaImbalance ✅
+
+### 🟡 Diferenças conhecidas da API
+- agg_put_dex: 3× superestimado (put_delta precisa investigação)
+- zcvr/ocvr: sinal invertido (vanna calculation bug)
+- sum_gex_oi/vol: escala sint32 calibrada experimentalmente
+
+---
+
+## Endpoints
+| Endpoint | Status | Descrição |
+|----------|:------:|-----------|
+| `action=validate` | ✅ | Health check |
+| `action=data&tables=...` | ✅ | Dataset completo |
+| `action=poll&since_ts=X&tables=...` | ✅ | Poll incremental |
+| `action=reload` | ✅ | Força recarga imediata |
+
+---
+
+## Fórmulas Validadas (24/Jul v2)
+```
+GEX = gamma_BS × OI × S × 0.01                         ✅
+VEX = φ(d₁) × d₂                                        ✅ dealer perspective
+CEX = -γ × d₂ / (2√T)                                   ✅
+DEX (agg) = Σ(delta × OI)                               ✅ dealer perspective
+DEX (net) = Σ(delta × vol)                              ✅ volume-based
+zgr = Σ(gamma × OI × S × 0.01)                          ✅ ABSOLUTO (NÃO delta)
+zcvr = Σ(sign × φ(d₁) × d₂ × OI)                        ✅ ABSOLUTO (NÃO delta)
+zero_gamma = CUMSUM(net_gex_vol) → zero crossing          ✅ volume-based, all DTEs
+   Fallback: spot se >3% do spot                         ✅ clamp 3%
+gexoflow/dexoflow/cvroflow = imbalance-based             ✅ bid/ask classification
+chain_strikes NQ = NDX strikes × (NQ_spot/NDX_spot)     ✅ step $8.3 (igual API)
+```
+
+---
+
+## Arquitetura — Ciclo de Refresh (60s)
+```
+1. Fetch QQQ chain CBOE (~5s)
+2. prepare_chain() + cálculos GEX/DEX/flows (~20s)
+3. write_csv("QQQ") + chain_strikes QQQ (~2s)
+4. Fetch NDX chain CBOE (~5s) — flows/DEX/greeks
+5. Cache df_ndx para chain_strikes NQ
+6. scale_levels_to_nq() + write_csv("NQ_NDX")
+7. chain_strikes NQ (NDX → scale por NQ/NDX ratio)
+8. greeks_majors/chain_levels NQ
+9. update_sample_gamma_csv()
+```
+
+---
+
+## Decisões de Arquitetura (NÃO REVER)
+1. **Chain_strikes NQ**: NDX primeiro, QQQ fallback — step $8.3 igual API
+2. **Flows NQ**: NDX real para flows/DEX/greeks
+3. **Fonte**: CBOE OpenBB (grátis, funcional), API original como referência
+4. **Refresh**: 60s (CBOE ~25s/chain, QQQ+NDX = ~55s)
+5. **strikes_json**: SEMPRE como string no dataset/resposta HTTP
+6. **zgr/zcvr**: ABSOLUTO (confirmado via 697 captures)
+7. **zero_gamma**: CUMSUM + clamp 3% (conforme documentação)
+8. **Ladder output**: filtra strikes ±2% do spot + SINT32 scale no inner — NT8 só lê inner[0]
+9. **zgr calibração separada**: QQQ=/9, NDX=/0.9 — ORIG usa S² para zgr (10× ogr)
+
+---
+
+## Histórico de Versões
+| Data | Versão | Mudanças |
+|------|:------:|----------|
+| 24/Jul v3.1 noite | **1.7** | 8 correções: filtro strikes ±2%, SINT32 chain_strikes, zgr all-DTE+calibração NDX=0.9, state/zero fix, NDX flow scaling, NT8 indicator analysis |
+| 24/Jul v2 | 1.6 | NDX chain_strikes, vanna fix, código morto removido |
+| 24/Jul v1 | 1.5 | Sint32 scale, zgr delta (REVERTIDO), Barchart removido |
+| 23/Jul | 1.4 | Entry swap, net_gex_vol≠oi, spot cache, greeks 7 elem |
+| 22/Jul | 1.3 | NDX real flows, formatos, ladder fixes |
+| 21/Jul | 1.2 | FlowCalculator, zgr absoluto, gexoflow |
+| 20/Jul | 1.1 | CSV_HEADER 52 campos, NQ scaling, zero_gamma fix |
+| 17/Jul | 1.0 | Primeira versão funcional |
+
+## Documentação Relacionada
+- [[sessao-24jul2026-resume]] — Sessão 24/Jul manhã
+- [[sessao-24jul2026-resume-v2]] — Sessão 24/Jul tarde (este documento)
+- [[sessao-23jul2026-resume]] — Sessão 23/Jul
+- [[api-gexbot-referencia]] — Referência técnica completa da API
+- [[entry-swap-fix-23jul]] — Correção entry[1]/entry[2]
+
+## Arquivos do Projeto
+- `D:\SPECT\RTI-Local\novo-servidor\barchart_integration\cboe_server_v3.py` — Servidor (~3100 linhas)
+- `D:\SPECT\RTI-Local\novo-servidor\captura_continua.py` — Captura contínua
+- `D:\SPECT\RTI-Local\novo-servidor\barchart_integration\cboe_server_v2_modificado.py` — Backup v2 modificado
+- `D:\SPECT\GBX-ORIGIN-V3\proxy_dumps\captura_continua\2026-07-24\` — Captures de hoje
+- `D:\SPECT\GBX-ORIGIN-V3\proxy_dumps\captures\` — 8108 captures históricas

@@ -1,0 +1,11 @@
+{
+  "id": "5",
+  "subject": "P4 — validação offline 23+24/Jul + live A/B NT8",
+  "description": "Replay capture via v4, comparar median abs err / sign / slope vs v3; critério: v4 err% < v3 em todos campos não-estruturais. Live A/B 8081 vs 8082 no NT8.",
+  "activeForm": "Validando v4 vs API real",
+  "status": "pending",
+  "blocks": [],
+  "blockedBy": [
+    "4"
+  ]
+}

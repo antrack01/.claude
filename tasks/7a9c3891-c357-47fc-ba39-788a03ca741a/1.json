@@ -1,0 +1,9 @@
+{
+  "id": "1",
+  "subject": "Comparar e ajustar dados do servidor vs API original",
+  "description": "Sistema de comparação para ajustar cboe_server_v2.py para replicar API GexBot antes dela expirar em 2 dias. Inclui: 1) Mapear diferenças campo a campo, 2) Ajustar escalas NQ, 3) Corrigir flow/greeks NQ via proxy, 4) Validar contra API ao vivo.",
+  "activeForm": "Criando comparador ao vivo",
+  "status": "in_progress",
+  "blocks": [],
+  "blockedBy": []
+}

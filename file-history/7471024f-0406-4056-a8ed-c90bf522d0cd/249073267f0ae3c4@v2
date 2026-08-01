@@ -1,0 +1,305 @@
+"""
+validador_estrutural.py — Valida a estrutura do novo servidor contra a API real
+Uso: python validador_estrutural.py
+
+Compara campos, tipos, formatos e ranges dos nossos cálculos com os JSONs
+capturados da API real. NÃO valida valores exatos (precisa da chain CBOE do
+mesmo timestamp para isso).
+
+Para validação completa com dados reais, rodar durante pregão:
+    python cboe_server_v3.py --refresh 120
+    # Aguardar 2 ciclos, depois comparar saída com os captures
+"""
+
+import json
+import sys
+import os
+from datetime import datetime
+
+# Caminhos dos arquivos de captura
+CAPTURES_DIR = r"D:\SPECT\GBX-ORIGIN-V3\proxy_dumps\captures"
+POLL_FILE = None
+DATA_FILE = None
+
+# Procura os arquivos de captura mais recentes
+if os.path.exists(CAPTURES_DIR):
+    files = sorted(os.listdir(CAPTURES_DIR))
+    for f in files:
+        if "action_poll" in f and f.endswith(".json"):
+            if POLL_FILE is None or f > POLL_FILE:
+                POLL_FILE = f
+        if "action_data" in f and f.endswith(".json"):
+            if DATA_FILE is None or f > DATA_FILE:
+                DATA_FILE = f
+
+POLL_PATH = os.path.join(CAPTURES_DIR, POLL_FILE) if POLL_FILE else None
+DATA_PATH = os.path.join(CAPTURES_DIR, DATA_FILE) if DATA_FILE else None
+
+
+def load_capture(path):
+    """Carrega um JSON de captura da API."""
+    with open(path) as f:
+        data = json.load(f)
+    rd = data.get("response_data", data)
+    if isinstance(rd, str):
+        rd = json.loads(rd)
+    return rd
+
+
+def analisar_tabela(api_data, tabela_nome):
+    """Analisa a estrutura de uma tabela da API."""
+    records = api_data.get(tabela_nome, [])
+    if not records:
+        return {
+            "tabela": tabela_nome,
+            "status": "vazio",
+            "campos": [],
+            "records": 0,
+            "schema_valido": True,
+        }
+
+    # Coletar todos os campos únicos
+    todos_campos = set()
+    for r in records:
+        todos_campos.update(r.keys())
+
+    # Tipos por campo
+    tipos = {}
+    for campo in sorted(todos_campos):
+        tipos[campo] = set()
+        for r in records:
+            if campo in r:
+                tipos[campo].add(type(r[campo]).__name__)
+
+    # Análise de strikes_json se existir
+    tem_strikes_json = "strikes_json" in todos_campos
+    stats_strikes = None
+    if tem_strikes_json:
+        comprimentos = []
+        for r in records:
+            sj = r.get("strikes_json", "[]")
+            if isinstance(sj, str):
+                sj = json.loads(sj)
+            if isinstance(sj, list):
+                comprimentos.append(len(sj))
+        if comprimentos:
+            stats_strikes = {
+                "min": min(comprimentos),
+                "max": max(comprimentos),
+                "media": round(sum(comprimentos) / len(comprimentos)),
+            }
+            # Analisar estrutura interna da strikes_json
+            for r in records:
+                sj = r.get("strikes_json", "[]")
+                if isinstance(sj, str):
+                    sj = json.loads(sj)
+                if sj and isinstance(sj[0], list):
+                    stats_strikes["formato_interno"] = [
+                        type(sj[0][i]).__name__ for i in range(len(sj[0]))
+                    ]
+                    break
+
+    return {
+        "tabela": tabela_nome,
+        "status": "ok",
+        "campos": sorted(todos_campos),
+        "records": len(records),
+        "tipos_por_campo": tipos,
+        "tem_strikes_json": tem_strikes_json,
+        "stats_strikes": stats_strikes,
+    }
+
+
+def gerar_relatorio():
+    """Gera relatório completo de validação estrutural."""
+    linhas = []
+    def p(text=""):
+        linhas.append(text)
+    def sep():
+        linhas.append("=" * 70)
+
+    sep()
+    p(f"VALIDADOR ESTRUTURAL — cboe_server_v3 (novo)")
+    p(f"Data: {datetime.now().strftime('%d/%b/%Y %H:%M')}")
+    p(f"Capturas: poll={POLL_FILE} | data={DATA_FILE}")
+    sep()
+
+    if not POLL_PATH and not DATA_PATH:
+        p("ERRO: Nenhum arquivo de captura encontrado em:")
+        p(f"  {CAPTURES_DIR}")
+        p("Execute este script no diretório do projeto ou ajuste CAPTURES_DIR.")
+        return "\n".join(linhas)
+
+    # Carregar captures
+    api_poll = None
+    api_data = None
+    try:
+        if POLL_PATH:
+            api_poll = load_capture(POLL_PATH)
+            p(f"\nPoll capturado: {POLL_FILE} ({len(json.dumps(api_poll))} bytes)")
+        if DATA_PATH:
+            api_data = load_capture(DATA_PATH)
+            p(f"Data capturado: {DATA_FILE} ({len(json.dumps(api_data))} bytes)")
+    except Exception as e:
+        p(f"ERRO ao carregar captures: {e}")
+        return "\n".join(linhas)
+
+    # ── 1. TABELAS DISPONÍVEIS ──────────────────────────────────────────────
+    sep()
+    p("1. TABELAS DISPONÍVEIS NA API")
+    sep()
+
+    tabelas_api = []
+    if api_poll:
+        tabelas_api = [k for k, v in api_poll.items()
+                       if isinstance(v, list) and k != "status"]
+    p(f"Tabelas no poll: {tabelas_api}")
+
+    tabelas_data = []
+    if api_data:
+        tabelas_data = [k for k, v in api_data.items()
+                        if isinstance(v, list) and k != "status"]
+        p(f"Tabelas no data: {tabelas_data}")
+
+    # Tabelas que o servidor NOVO suporta
+    tabelas_novo = ["orderflow", "classic_majors", "state_majors",
+                    "chain_strikes", "greeks_strikes"]
+    p(f"Tabelas no NOVO servidor: {tabelas_novo}")
+
+    faltando = set(tabelas_api) - set(tabelas_novo)
+    if faltando:
+        p(f"[!] Tabelas na API mas NAO no novo servidor: {faltando}")
+    else:
+        p("[OK] Todas as tabelas da API estao contempladas")
+
+    # ── 2. SCHEMA POR TABELA ────────────────────────────────────────────────
+    sep()
+    p("2. SCHEMA POR TABELA (poll)")
+    sep()
+
+    fontes = [("POLL", api_poll)]
+    if api_data and api_data != api_poll:
+        fontes.append(("DATA", api_data))
+
+    for nome_fonte, fonte in fontes:
+        if not fonte:
+            continue
+        p(f"\n--- Fonte: {nome_fonte} ---")
+        for tabela in sorted(tabelas_api if nome_fonte == "POLL" else tabelas_data):
+            analise = analisar_tabela(fonte, tabela)
+            status_icone = "[OK]" if analise["status"] == "ok" else "[!]"
+            p(f"\n{status_icone} {tabela}: {analise['records']} records")
+
+            if analise["status"] == "vazio":
+                p("   (vazio — sem dados para análise)")
+                continue
+
+            p(f"   Campos ({len(analise['campos'])}): {', '.join(analise['campos'][:15])}")
+            if len(analise['campos']) > 15:
+                p(f"   ... +{len(analise['campos']) - 15} campos")
+
+            # Verificar campos de período
+            if "period" in analise["campos"]:
+                periodos = set()
+                for r in fonte.get(tabela, []):
+                    if "period" in r:
+                        periodos.add(r.get("period"))
+                p(f"   Periodos: {sorted(periodos)}")
+
+            # Verificar chain_type / greek_type
+            for tipo_field in ("chain_type", "greek_type"):
+                if tipo_field in analise["campos"]:
+                    tipos = set()
+                    for r in fonte.get(tabela, []):
+                        if tipo_field in r:
+                            tipos.add(r.get(tipo_field))
+                    p(f"   {tipo_field}: {sorted(tipos)}")
+
+            # Análise de strikes_json
+            if analise["tem_strikes_json"]:
+                st = analise["stats_strikes"]
+                if st:
+                    p(f"   strikes_json: {st['media']} strikes (min={st['min']}, max={st['max']})")
+                    if "formato_interno" in st:
+                        p(f"   formato interno: {st['formato_interno']}")
+
+    # ── 3. VALIDAÇÃO CROSS-REFERENCE ────────────────────────────────────────
+    sep()
+    p("3. VALIDAÇÃO DE CONSISTÊNCIA")
+    sep()
+
+    if api_poll:
+        # Verificar orderflow fields
+        of = api_poll.get("orderflow", [])
+        if of:
+            campos_of = set(of[0].keys())
+            # DEX fields
+            tem_dex = {"agg_call_dex", "agg_put_dex", "agg_dex",
+                       "net_call_dex", "net_put_dex", "net_dex"}
+            dex_ok = tem_dex.issubset(campos_of)
+            p(f"{'[OK]' if dex_ok else '❌'} DEX fields (agg+net): {'OK' if dex_ok else 'FALTANDO'}")
+
+            # Flows
+            tem_flow = {"zgr", "zcvr", "gexoflow", "dexoflow"}
+            flow_ok = tem_flow.issubset(campos_of)
+            p(f"{'[OK]' if flow_ok else '❌'} Flow fields: {'OK' if flow_ok else 'FALTANDO'}")
+
+            # Greeks
+            tem_greeks = {"zvanna", "zcharm", "ovanna", "ocharm"}
+            greeks_ok = tem_greeks.issubset(campos_of)
+            p(f"{'[OK]' if greeks_ok else '❌'} Greeks fields: {'OK' if greeks_ok else 'FALTANDO'}")
+
+        # Chain strikes fields
+        cs = api_poll.get("chain_strikes", [])
+        if cs:
+            campos_cs = set(cs[0].keys())
+            cs_required = {"chain_type", "period", "spot", "zero_gamma",
+                           "major_pos_vol", "major_neg_vol",
+                           "major_pos_oi", "major_neg_oi",
+                           "sum_gex_vol", "sum_gex_oi", "strikes_json"}
+            cs_ok = cs_required.issubset(campos_cs)
+            p(f"{'[OK]' if cs_ok else '❌'} chain_strikes fields: {'OK' if cs_ok else 'FALTANDO'}")
+
+        # Greeks strikes fields
+        gs = api_poll.get("greeks_strikes", [])
+        if gs:
+            campos_gs = set(gs[0].keys())
+            gs_required = {"greek_type", "period", "spot",
+                           "major_positive", "major_negative",
+                           "major_long_gamma", "major_short_gamma",
+                           "strikes_json"}
+            gs_ok = gs_required.issubset(campos_gs)
+            p(f"{'[OK]' if gs_ok else '❌'} greeks_strikes fields: {'OK' if gs_ok else 'FALTANDO'}")
+
+    # ── 4. CONCLUSÃO ────────────────────────────────────────────────────────
+    sep()
+    p("4. CONCLUSAO")
+    sep()
+    p("""
+O validador ESTRUTURAL confere schemas e formatos, nao valores exatos.
+Para validacao numerica completa:
+  1. Executar em pregao: python cboe_server_v3.py
+  2. Aguardar 2-3 ciclos (60s cada)
+  3. curl http://127.0.0.1:8081/indicator-api?action=data&tables=orderflow&last=1
+  4. Comparar os valores numericos com os captures da API real
+""")
+    sep()
+
+    return "\n".join(linhas)
+
+
+if __name__ == "__main__":
+    relatorio = gerar_relatorio()
+
+    # Salvar relatório (UTF-8, sem emojis)
+    output_path = os.path.join(
+        os.path.dirname(os.path.abspath(__file__)),
+        "relatorio_validacao.txt"
+    )
+    with open(output_path, "w", encoding="utf-8") as f:
+        f.write(relatorio)
+    print(f"Relatorio salvo em: {output_path}")
+
+    # Mostrar no terminal (ASCII safe)
+    safe = relatorio.encode('ascii', 'replace').decode('ascii')
+    print(safe)

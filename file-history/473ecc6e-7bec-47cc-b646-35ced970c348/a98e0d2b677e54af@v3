@@ -1,0 +1,162 @@
+# Revisão Fable 5 — Resolução das 10 contradições, novo `cboe_server_next` e Gammetric NT8
+
+> Entregável do prompt `prompt-fable5-revisao-varredura.md` (31/Jul/2026).
+> Autor: Claude Fable 5. Base: relatório de varredura 31/Jul (autoritativo),
+> `conventions.py` (Fase 1), `Análise claude opus 5.txt`, `RESOLUCAO-FINAL-SECAO8`,
+> `ARCHITECTURE_rev2`, `nt8-...-fechamento-itens-1-4`, `api-gexbot-referencia`,
+> e auditoria linha-a-linha do `cboe_server_v3.py` (3.328 linhas).
+>
+> Marcadores de proveniência: [CALIBRADO] (dado sustenta) · [DERIVADO] (identidade
+> matemática/contrato 100%) · [REFUTADO] · [INDETERMINADO] · [PLAUSÍVEL] (indício
+> forte, não fechado).
+
+---
+
+## 1. Resumo executivo
+
+1. **Veredito geral:** o corpo de correções 20–25/Jul convergiu nos *contratos de formato* (NT8) e na *forma* dos agregados, mas 4 "regras absolutas" eram compensações de um erro de unidade único: a saída da API é a fórmula de livro-texto **em $MM** (fator 100/1e6 = 1e-4). A análise do Opus 5 (`Análise claude opus 5.txt`) sobrevive à minha revisão em 8 dos 9 pontos que pude verificar por matemática ou pelo código.
+2. **Zero_gamma:** CUMSUM está [REFUTADO] (erro de 130 pts vs 0,09 pt do cruzamento por strike). Novo servidor usa cruzamento do perfil POR STRIKE + contraste de regime + filtro OR; degenerado → `None`+degraded, nunca spot.
+3. **Vanna R3 e Charm R5 caem** — com a refutação empírica/matemática que a regra exigia: paridade put-call prova `vanna_call ≡ vanna_put` (não existe flip); charm R5 é dimensionalmente inválido (2 bugs se cancelando). VEX usa `×(−IV_strike)` (validado 0,27%).
+4. **Expoente 2 confirmado** por 2 linhas independentes (razão cross-ticker 8% e razão vanna/GEX 0,27%). `EXPOSURE_NORMALISER` ganha **candidato 1e-4** [PLAUSÍVEL] — não é mais mistério, é conversão de unidade nunca aplicada; sentinela continua até o teste k̂ passar.
+5. **NetValue [−200,200] removido** (condicionado à adoção do $MM); **inner array = priors** [1,5,10,15,30 min]; **o_\*/one\_ = próxima expiração** (elimina o fudge 0,9/9 por construção); **state_\*** removidas das 3 camadas (v3 linhas 924-928, 2154-2157, 2377-2385 confirmadas na auditoria).
+6. **Auditoria do v3 (3.328 linhas):** 11 de 13 alegações do relatório de varredura CONFIRMADAS com linha exata; 2 corrigidas (não existe `require_supported_ticker` nem fórmula spot² no v3 — o docstring promete S², o código usa S¹).
+7. **Nome recomendado: reescrita como pacote `cboe_server_next/` com entry point `cboe_server_v5.py`** (não patch do v4 — v4 é só injetor de porta; patch do v3 preservaria as 3 camadas de fabricação).
+8. **Addon NT8:** as 3 perguntas do Opus 5 respondidas SIM/SIM/greenfield; schema consolidado com 2 emendas (método do `zero_gamma_recomputed`; `basis.refresh_period_s` medido ~900 s); plano de fases 2–4 com marcos verificáveis abaixo.
+9. **Pendências que dependem de dado externo:** overlap NQ+QQQ ≥3 dias (expoente); teste k̂ do 1e-4 contra 1 capture pareado; escolha de IV nas asas (vanna); revalidação em massa do no-flip vanna nas 366 captures.
+
+---
+
+## 2. Tarefa A — Matriz de decisões (as 10 contradições da Parte 5)
+
+| # | Tema | DECISÃO | Proveniência | Evidência decisiva | O que refutaria |
+|---|------|---------|--------------|--------------------|-----------------|
+| 1 | zero_gamma | **Cruzamento do perfil POR STRIKE** (não cumsum), spline/linear + seleção por contraste de regime; API autoritativa quando existir; local = `zero_gamma_recomputed`; degenerado → `None`+degraded | [CALIBRADO] | Capture 13/Jul: cumsum cruza ~29760 vs API 29630.02; per-strike linear = 29630.11/29633.68 vs API 29630.02/29633.75 (erro 0,07–0,09 pt, 3 ppm, **2 períodos independentes**) | Um capture onde o per-strike erre >1 strike e o cumsum acerte |
+| 2 | inner array chain_strikes | **Priors GEX por volume [1,5,10,15,30 min]**; `api-gexbot-referencia §3.4` (call/put/dex) [REFUTADO] | [CALIBRADO] | inner[1]=inner[2]=−4,65 no mesmo strike (impossível ser call/put); preenchimento progressivo esquerda→direita; inner[0]≈entry[1] (2127 vs 2241); doc oficial "Priors are historical GEX values"; 6 coincidências exatas a 291–302 s | Um capture com inner[1]≠inner[2] sistematicamente ≈ call/put separados |
+| 3 | NetValue [−200,200] | **REMOVER** a normalização (condicionada à fórmula $MM). Era compensação da magnitude errada (mesma classe do ÷9) | [CALIBRADO] condicional | Não-estacionária (reescala por ciclo), quebra inner[0]≈entry[1] (corr. 0,9956 na API real); com $MM, `barLen=\|v\|·0.01·L1Width` cai em 0–200 px naturalmente | Se, com 1e-4 aplicado, a distribuição de \|inner[0]\| perto do spot NÃO cair em ~[0,300] nos captures |
+| 4 | Janela zgr/o_* | **z_\* = expiração mais próxima (0DTE); o_\*/one_\* = PRÓXIMA expiração; full = cadeia toda.** Reverter o all-DTE de 24/Jul; fudge zgr 0,9/9 desaparece por construção. Exceção: walls `one_mcall/one_mput` servem OI da cadeia completa (decisão do addon, divergência documentada) | [CALIBRADO] | Doc oficial: "ogr: Next Expiry Net GEX"; capture: zgr=127,82 vs ogr=−31,95 (razão ~4, sinal oposto — impossível se ambos all-DTE); o fudge `_ndx_flow_scales zgr 0.9` (v3:2927) só existe porque zgr virou all-DTE | Captures pareados onde ogr ≈ Σ all-DTE e ≠ Σ next-expiry |
+| 5 | Vanna sign (R3) | **NÃO existe flip call/put** — `vanna_call ≡ vanna_put` por paridade; sinal vem de −d2 (moneyness); pesa por OI_call+OI_put. R3 multiplicativo [REFUTADO] — a regra "nunca reverter sem refutação empírica" está satisfeita | [DERIVADO] (paridade) + [CALIBRADO] (padrão 118/124 strikes) | ∂(C−P)/∂σ = 0 ⟹ vanna idênticas (identidade matemática); capture: sinal segue "positivo acima do spot, negativo abaixo" (doc GexBot em prosa); sp=0,79 do R3 é taxa de acerto de heurística, não sucesso | Nada refuta a paridade; a *agregação* seria refutada se sp(no-flip) < sp(R3)=0,79 nas 366 captures — **teste de aceitação obrigatório antes de travar** |
+| 6 | Charm (R5) | **Charm BS completo**: `charm = e^{−qT}[φ(d1)(d2/(2T) − (r−q)/(σ√T))] ± qN(±d1)`; `CEX = m·charm_ano·OI·S/8760`. R5 `−γ·d2·OI/(2T)` [REFUTADO] (falta fator S·σ·√T; dois bugs se cancelavam, resíduo 3,1×) | [DERIVADO] (dimensional) + [CALIBRADO] (T=3,87 h recuperado da razão charm/GEX = 16:00 ET exato) | charm tem unidade 1/tempo; γ·d2/(2T) tem 1/($·tempo) — inválido. A razão Charm_ex/GEX resolve para T=3,87 h sem usar o timestamp — validação cruzada independente | Um capture onde a razão charm/GEX contradiga o T de calendário por >10% sistematicamente |
+| 7 | VEX | **`VEX = m·vanna·OI·S·(−IV_strike)`** (colapso de IV). Δσ=0.01 [REFUTADO como multiplicador da API]. O argumento "duplicaria 1/σ" do rev2 estava errado: −IV×(−φd2/σ) **cancela** o σ, não duplica | [CALIBRADO] (erro 0,27%, n=1 strike ATM — revalidar em massa) | R_v previsto −0,39024 vs observado −0,39131; com Δσ=0.01 o erro seria ~23× | R_v divergindo >5% em amostra ampla de strikes/ciclos |
+| 8 | Expoente spot | **= 2, CONFIRMADO** por 2 linhas independentes | [CALIBRADO] | (a) razão cross-ticker: b=2 erro 8%, b=1 erra 45× (RESOLUCAO item 1); (b) razão vanna/GEX: S¹ erraria por 4 ordens (Opus 5 §4.4) | Overlap ≥3 dias com razão sistematicamente incompatível com b=2 |
+| 9 | Perspectiva agg | **Não forçar sinal em runtime.** Sinais emergem do cálculo; `_DEALER_SIGN` vira *rótulo/prior de posicionamento* + monitor de invariantes (HARD nos 100%, SOFT alarme por taxa). `dealer_put_long_all_dte` = 99% (SOFT) prova que é REGIME, não identidade — identidade não tem exceção | [CALIBRADO] | 1 violação em 105 ciclos numa "identidade" = regime; doc oficial descreve como flow ("more call deltas sold than bought"); runbook: "o sistema nunca deve forçar o sinal" | Se as invariantes SOFT subissem a 100% em corpus 10× maior |
+| 10 | state ×0.25 | **[REFUTADO] — confirmo.** state não é derivável do CBOE gratuito (exige classificação tick-a-tick); publicar `synthetic=true` ou não publicar; `STATE_FACTOR` só no classificador | [REFUTADO] | Razões medidas 0,06–0,32 com sinais opostos (state=175,3 vs classic=−296,4 no mesmo ciclo) | — (fechado) |
+
+### 2.1 Validações/refutações da revisão sobre o próprio relatório de varredura
+
+Auditoria independente do `cboe_server_v3.py` (linha a linha) contra as alegações da Parte 6:
+
+| Alegação da varredura | Veredito | Linhas |
+|---|---|---|
+| zero_gamma cumsum + clamp 3% + "GAMMA FLIP ESTRUTURAL" sem clamp | ✅ CONFIRMADA | 724-729, 731-734, 746 |
+| Filtro liquidez OR inline sem constante | ✅ CONFIRMADA (nuance: existe `PERCENTIL_LIQ=0.20` l.56; percentil 80 = top 20% — **mais restritivo que o LIVE** top 80% e que o kernel `DEFAULT_LIQUIDITY` 0.10 = top 90%) | 701-708 |
+| state_* em 3 camadas | ✅ CONFIRMADA | 924-928, 2154-2157, 2377/2382-2385 (+2473-2490) |
+| delta_pos/neg_vol sempre 0 | ✅ CONFIRMADA | 919-920 |
+| `*_gamma_is_bs` gravado e nunca lido (regressão B2-C) | ✅ CONFIRMADA (escrito 294-295/347; zero leituras; docstring l.313 promete exclusão que não existe) | — |
+| one_mcall=mpos_oi cópia 0DTE | ✅ CONFIRMADA (l.859; atenuante: merge l.2821 sobrescreve com levels_o) | 858-860 |
+| `_flow_scales` NDX zgr 0.9 | ✅ CONFIRMADA (dict `_ndx_flow_scales`) | 2926-2930 |
+| state/zero zero_gamma=0.0 forçado | ✅ CONFIRMADA (reproduz API — manter) | 1619-1620 |
+| `require_supported_ticker` ausente | ✅ CONFIRMADA — e `SUPPORTED_TICKERS` (l.81) é código morto; handlers aceitam qualquer ticker | 2619, 2640 |
+| Fórmula GEX do v3 | ⚠️ CORREÇÃO ao registro: v3 usa **γ×OI×S¹×0.01** em TODOS os 7 pontos (571, 810, 1092, 1586…); o docstring (l.10) promete S² que o código não aplica. A "correção 6" (spot²) existe só no `CORRIGIDO (2).py`, nunca chegou ao v3 | — |
+| /19.3 | ✅ removida do código ativo (só comentários 2831, 2945) | — |
+
+---
+
+## 3. Tarefa A.3 — Diff proposto para `conventions.py`
+
+Aplicar sobre `Opus 5\conventions.py` (as linhas citadas são do arquivo arquivado):
+
+```diff
+--- a/core/conventions.py
++++ b/core/conventions.py
+@@ (seção 4, EXPOSURE_NORMALISER)
+-_NORMALISER_UNCALIBRATED: Final[Mapping[str, Optional[float]]] = {
+-    "NQ_NDX": None,
+-    "NDX": None,
+-    "QQQ": None,
+-}
++# [PLAUSÍVEL] CANDIDATO ÚNICO E UNIVERSAL: 1e-4 = CONTRACT_MULT(100) × TO_MM(1e-6).
++# data.......: 2026-07-31
++# evidência..: (a) razões vanna/GEX e charm/GEX fecham a 0,27%/3,6% SÓ se os três
++#              compartilham o mesmo 100/1e6; (b) plausibilidade de OI: net_gex_oi
++#              ATM=−102,58 ⟹ N≈583 contratos com k=1e-4 (correto p/ NDX) vs
++#              58.300 com 1e-6 (impossível); (c) explica por que CONTRACT_MULT=1.0
++#              "venceu" o teste {1,100}: sem /1e6 o modelo era sub-identificado.
++# NÃO PROMOVIDO a [CALIBRADO]: falta o teste k̂ (comparar sum_gex_oi calculado da
++# chain CBOE vs 1 capture pareado; aceitar se k̂ ∈ 1.0±0.1).
++# A sentinela CONTINUA falhando sem opt-in até o teste passar.
++EXPOSURE_NORMALISER_CANDIDATE: Final[float] = 1e-4   # $MM: ×100 OPRA, ÷1e6
++_NORMALISER_UNCALIBRATED: Final[Mapping[str, Optional[float]]] = {
++    "NQ_NDX": None,   # usar candidato via allow_uncalibrated até k̂ passar
++    "NDX": None,
++    "QQQ": None,
++}
+@@ (seção 5, VANNA_VOL_INCREMENT)
+-VANNA_VOL_INCREMENT: Final[float] = 0.01
++# [REFUTADO como multiplicador da API] Δσ=0,01. A API usa ×(−IV_strike)
++# (colapso de IV até expiração): R_v = Vanna_ex/GEX previsto −0,39024 vs
++# observado −0,39131 (erro 0,27%, capture 2026-07-13). Δσ=0,01 erraria ~23×.
++# Pendência: qual IV nas asas (call/put/mid) — erro potencial de dezenas de %
++# concentrado onde vanna é maior. vanna_charm_unvalidated narra ISSO agora.
++VANNA_IV_COLLAPSE: Final[bool] = True    # VEX = m·vanna·OI·S·(−IV_strike)
++VANNA_VOL_INCREMENT: Final[float] = 0.01  # legado, só p/ classificador
+@@ (seção 3, _DEALER_SIGN — vanna/charm)
+-    # R3: 366 captures mostraram sp_invertido 0,79 -> net = call_vex - put_vex.
+-    (Metric.VANNA, OptionRight.CALL): +1.0,
+-    (Metric.VANNA, OptionRight.PUT): -1.0,
+-    (Metric.CHARM, OptionRight.CALL): +1.0,
+-    (Metric.CHARM, OptionRight.PUT): -1.0,
++    # [REFUTADO 2026-07-31] flip call/put em vanna: vanna_call ≡ vanna_put por
++    # paridade put-call (∂(C−P)/∂σ = 0 — identidade). O sinal vem de −d2.
++    # sp=0,79 do R3 era a taxa de acerto de uma heurística. A tabela mantém as
++    # entradas SÓ para o monitor de discrepância reconhecer o padrão antigo.
++    (Metric.VANNA, OptionRight.CALL): +1.0,   # NÃO usar em cálculo
++    (Metric.VANNA, OptionRight.PUT): +1.0,    # sem flip; sinal analítico de −d2
++    (Metric.CHARM, OptionRight.CALL): +1.0,   # idem — charm BS completo
++    (Metric.CHARM, OptionRight.PUT): +1.0,
+@@ (seção 6, OPAQUE_TRIPLE_SEMANTICS)
+-OPAQUE_TRIPLE_SEMANTICS: Final[str] = (
+-    "DESCONHECIDA. H_A (buckets DTE), H_B (defasagem temporal) e H_C "
+-    "(call/put/net) foram testadas em 382.020 strikes e REFUTADAS. Tratar como "
+-    "opaco: repassar na serialização, nunca interpretar."
+-)
++# [CALIBRADO] 2026-07-31 — semântica RESOLVIDA: PRIORS (histórico defasado).
++# chain_strikes inner (5 slots): GEX-vol defasado em [1,5,10,15,30] min
++#   (doc oficial "Priors are historical GEX values at set intervals";
++#   inner[1]==inner[2] no mesmo strike refuta call/put; preenchimento
++#   progressivo esquerda→direita em strikes novos).
++# greeks_strikes inner (3 slots): priors do greek em grade ~300 s
++#   (b[k+1](t)=b[k](t−300s); 6 coincidências exatas a 291–302 s).
++# H_B fora refutada medindo em lag 1–3 ciclos (11–33 s); o lag real é 300 s.
++# Zeros isolados = falha de escrita do buffer → Absent, NUNCA 0.
++# Nomes permanecem posicionais (opaque_*/prior_*) — proibido rotular além de
++# "prior_<janela>" derivado da GRADE, nunca de conteúdo call/put/net.
++OPAQUE_TRIPLE_SEMANTICS: Final[str] = (
++    "PRIORS: histórico defasado em grade (~300 s; chain=[1,5,10,15,30]min). "
++    "Zeros isolados = Absent. Repassar na serialização; largura 5 (chain) / 3 "
++    "(greeks)."
++)
+@@ (seção 8, BASIS)
+-BASIS_MAX_AGE_S: Final[float] = 900.0        # 15 min -> marca stale
++# [CALIBRADO] 2026-07-31 — run contíguo de 3.457 s (15/Jul) observou 4
++# transições do resíduo a ~766/890/897/900 s ⟹ período de re-quantização
++# REAL ≈ 900 s. Limiar de fresh = 300 s (1/3 do período; decisão da sessão).
++# Gate: se strike_residual do ciclo ≠ anterior → basis reestimado → FRESH
++# independentemente da idade.
++BASIS_REFRESH_PERIOD_S: Final[float] = 900.0  # período medido [CALIBRADO n=4]
++BASIS_MAX_AGE_S: Final[float] = 300.0         # fresh -> stale
+@@ (seção 2, Period)
+ class Period(str, Enum):
+     ZERO = "zero"
+-    ONE = "one"
++    # ONE = próxima expiração. NUNCA observado como valor de `period` em
++    # payloads (0 em 3.422) — mas a SEMÂNTICA "one/next expiry" é REAL e vive
++    # nos prefixos o_*/one_* do orderflow (doc oficial: "ogr: Next Expiry Net
++    # GEX"). Manter no enum COM esta anotação; jamais emitir como period.
++    ONE = "one"
+     FULL = "full"
+```
+
+Mais três ações fora do arquivo:
+1. `ARCHITECTURE_rev2.md`: adicionar banner "⚠️ SUPERADO: expoente=1 refutado; VEX incremental refutado (0,27%); cumsum do zero_gamma refutado (§4.5 da análise crítica)".
+2. `api-gexbot-referencia.md` §3.4: corrigir inner array para priors [REFUTADO call/put/dex]; §4.2: marcar fórmulas v3.1 como legadas.
+3. `KNOWN_SCALE_FACTORS`: adicionar `1e-4: "conversão $MM (100/1e6) ausente"` e `23.0: "×(−IV)≈0,23 vs Δσ=0,01 no VEX"`.

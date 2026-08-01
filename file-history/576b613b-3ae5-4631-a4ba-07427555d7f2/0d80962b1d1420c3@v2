@@ -1,0 +1,102 @@
+# STATUS.md — Novo Servidor cboe_server_v2
+**Data:** 17/Jul/2026
+**Workstation:** SPECT
+**Diretório:** `D:\SPECT\RTI-Local\novo-servidor\`
+
+---
+
+## Estado Atual
+
+🚧 **FASE DE PLANEJAMENTO** — Nenhuma linha de código foi escrita ainda.
+
+---
+
+## O que já existe e será REAPROVEITADO
+
+| Componente | Localização | Status |
+|---|---|---|
+| OpenBB CBOE fetch (`fetch_cboe_chain`) | cboe_server_v2.py | ✅ Funciona |
+| Chain preparation (`prepare_chain`) | cboe_server_v2.py | ✅ Funciona |
+| CSV writer (`write_csv`) | cboe_server_v2.py | ✅ Maduro |
+| HTTP Server + Handlers | cboe_server_v2.py | ✅ Pronto |
+| Threading e loop principal | cboe_server_v2.py | ✅ OK |
+| `validate_output` | cboe_server_v2.py | ✅ Reaproveitável |
+| Estrutura/constantes (SPEC.md §8) | SPEC.md | ✅ Documentado |
+
+## O que será REESCRITO do zero
+
+| Componente | Motivo |
+|---|---|
+| `calc_gex_levels` | Escala errada (CONTRACT_MULT=100), sign convention incorreta |
+| `FlowCalculator._calc_exposures` | Projetado para 5s WebSocket, precisa adaptar para 60s snapshots |
+| `calc_overnight_levels` | Precisa gerar one_* fields corretamente |
+| `calc_second_order_greeks` | Escala errada (CONTRACT_MULT/NET_GEX_MULT) |
+| `calc_walls` | Confirmar se sinal/agregação está correta |
+| `calc_gex_curve_levels` | Confirmar filtro e zero crossing |
+| `calc_structural_levels` | Confirmar filtro percentil |
+
+## O que será CRIADO (novo)
+
+| Componente | Descrição |
+|---|---|
+| `build_chain_strikes` | Gera tabela chain_strikes com strikes_json por período |
+| `build_greeks_strikes` | Gera tabela greeks_strikes com strikes_json |
+| `calc_dex_levels` | Função separada para DEX (agg vs net) |
+| `update_dataset_chain` | Atualiza dataset com chain_strikes e greeks_strikes |
+
+## Descobertas da Análise
+
+### 1. Sinal DEX na API real vs servidor atual
+
+Na API real (captura 16/Jul):
+```json
+agg_call_dex: -987.36,   // NEGATIVO
+agg_put_dex: 1272.65,    // POSITIVO
+net_dex: 617.48,          // net_call_dex + net_put_dex
+net_call_dex: -708.22,   // DIFERENTE de agg_call_dex
+net_put_dex: 1325.70,    // DIFERENTE de agg_put_dex
+```
+
+No servidor atual:
+```python
+agg_call_dex = sum(call_delta * call_oi * mult).clip(lower=0)  # POSITIVO
+agg_put_dex  = sum(put_delta  * put_oi  * mult).clip(upper=0)  # NEGATIVO
+net_dex = agg_dex = agg_call_dex + agg_put_dex  # ALIAS
+```
+
+**Conclusão:** A API usa convenção de sinal INVERSA e net_dex ≠ agg_dex. O servidor atual tem ambos errados.
+
+### 2. Escala de Flow/Greeks
+
+API real: campos são `sint32` sem multiplicador.
+Servidor atual: aplica CONTRACT_MULT(100) + NET_GEX_MULT(10).
+
+Impacto: zcvr esperado ±2000, servidor atual produz ±1.27M.
+
+### 3. chain_strikes (não existe no servidor atual)
+
+API retorna:
+- chain_type="classic" | "state"
+- period="zero" | "full"
+- strikes_json = array de [strike, net_gex_oi, net_gex_vol, [call_gex, put_gex, call_dex, put_dex, net_dex]]
+- state: valores ~25% dos classic (filtro/additional multiplier)
+- Campos agregados: spot, zero_gamma, major_pos_vol, major_neg_vol, major_pos_oi, major_neg_oi, sum_gex_vol, sum_gex_oi
+
+### 4. greeks_strikes (não existe no servidor atual)
+
+API retorna:
+- greek_type="delta" | "gamma" | "vanna" | "charm"
+- period="zero" (apenas)
+- strikes_json = [strike, call_val, put_val, net_val, [0dte, 1dte, full], 0, null]
+
+### 5. Estrutura de períodos
+
+- orderflow: SEM period (dados contínuos)
+- classic_majors: period="zero" e period="full" (2 registros por ciclo)
+- state_majors: period="zero" e period="full" (2 registros por ciclo)
+- chain_strikes: period="zero" e period="full" (2 registros por chain_type)
+- greeks_strikes: period="zero" (apenas)
+
+---
+
+## Próximo: Ver PLANO.md

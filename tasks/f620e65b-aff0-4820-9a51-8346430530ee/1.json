@@ -1,0 +1,11 @@
+{
+  "id": "1",
+  "subject": "P0 — git init + branch calibration/v4",
+  "description": "Iniciar git em D:\\SPECT\\RTI-Local\\novo-servidor, .gitignore, commit v3.1 em main, branch calibration/v4. v3.1 intocada.",
+  "activeForm": "Bootstrapping repo git",
+  "status": "completed",
+  "blocks": [
+    "2"
+  ],
+  "blockedBy": []
+}

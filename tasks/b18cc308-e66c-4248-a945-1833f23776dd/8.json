@@ -1,0 +1,9 @@
+{
+  "id": "8",
+  "subject": "Fase 3: Validar campo a campo contra captures",
+  "description": "Comparar cada campo numérico com os JSONs capturados. Script de diff automático",
+  "activeForm": "Validando contra captures",
+  "status": "pending",
+  "blocks": [],
+  "blockedBy": []
+}

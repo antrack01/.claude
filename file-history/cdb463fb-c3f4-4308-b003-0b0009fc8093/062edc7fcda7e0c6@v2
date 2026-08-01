@@ -1,0 +1,268 @@
+#!/usr/bin/env python3
+# -*- coding: utf-8 -*-
+"""
+captura_continua.py — Captura contínua de dados do cboe_server_v2 + API GexBot
+para referência e comparação. Salva snapshots completos durante todo o pregão.
+
+Uso:
+    # Captura normal (60s, salva tudo)
+    python captura_continua.py
+
+    # Intervalo customizado
+    python captura_continua.py --interval 120
+
+    # Apenas nosso servidor (sem API original)
+    python captura_continua.py --local-only
+
+    # Até horário específico (default 17:00 BRT)
+    python captura_continua.py --ate 16:30
+
+Funciona como daemon — logs erros e continua.
+Salva em D:\SPECT\GBX-ORIGIN-V3\proxy_dumps\captura_continua\YYYY-MM-DD\
+"""
+
+import json
+import os
+import sys
+import time
+import argparse
+import urllib.request
+import urllib.error
+from datetime import datetime, timedelta
+from pathlib import Path
+
+# ── Config ─────────────────────────────────────────────────────────────────
+API_ORIGINAL = "http://134.209.228.88:8080"
+API_NOSSO     = "http://127.0.0.1:8081"
+OUTPUT_BASE   = r"D:\SPECT\GBX-ORIGIN-V3\proxy_dumps\captura_continua"
+HWID_PADRAO   = "5726A462E46742B7"
+LICENSE_KEY   = "RT-54AE5B"
+
+TABELAS = "orderflow,classic_majors,state_majors,chain_strikes,greeks_strikes,greeks_majors,chain_levels"
+
+# Campos para comparação rápida no log
+CAMPOS_CHAVE = [
+    "ticker","spot","zgr","zcvr","zero_gamma","agg_dex","net_dex",
+    "gexoflow","dexoflow","sum_gex_oi","sum_gex_vol"
+]
+
+
+def fetch(url: str, timeout: float = 25.0) -> str | None:
+    """GET e retorna string raw."""
+    try:
+        req = urllib.request.Request(url)
+        with urllib.request.urlopen(req, timeout=timeout) as resp:
+            return resp.read().decode("utf-8")
+    except Exception as e:
+        return None
+
+
+def fetch_json(url: str, timeout: float = 25.0) -> dict | None:
+    """GET e retorna dict ou None."""
+    raw = fetch(url, timeout)
+    if raw:
+        try:
+            return json.loads(raw)
+        except json.JSONDecodeError:
+            pass
+    return None
+
+
+def salvar_raw(texto: str, prefixo: str, stamp: str, out_dir: Path) -> Path:
+    """Salva string RAW em arquivo."""
+    fname = f"{prefixo}_{stamp}.json"
+    path = out_dir / fname
+    with open(path, "w", encoding="utf-8") as f:
+        f.write(texto)
+    return path
+
+
+def now_brt() -> datetime:
+    """Retorna datetime atual no fuso BRT (UTC-3)."""
+    return datetime.utcnow() - timedelta(hours=3)
+
+
+def hoje_str() -> str:
+    return now_brt().strftime("%Y-%m-%d")
+
+
+def hora_str() -> str:
+    return now_brt().strftime("%H:%M:%S")
+
+
+def stamp_str() -> str:
+    return now_brt().strftime("%H%M%S")
+
+
+def resumir_resposta(d: dict) -> dict:
+    """Extrai resumo de uma resposta para log."""
+    resumo = {}
+    for tabela in ["orderflow","chain_strikes","greeks_strikes",
+                   "classic_majors","state_majors","greeks_majors","chain_levels"]:
+        recs = d.get(tabela, [])
+        if not recs:
+            resumo[tabela] = "vazio"
+            continue
+        r0 = recs[0]
+        r_n = len(recs)
+        if tabela == "orderflow":
+            tickers = set(r.get("ticker","?") for r in recs)
+            # Último record de cada ticker
+            ultimos = {}
+            for r in recs:
+                ultimos[r.get("ticker","?")] = r
+            info = {}
+            for tk, r in ultimos.items():
+                info[tk] = {k: r.get(k) for k in CAMPOS_CHAVE if k in r and k != "ticker"}
+            resumo[tabela] = {"records": r_n, "tickers": list(tickers), "ultimos": info}
+        elif tabela in ("chain_strikes", "greeks_strikes"):
+            sj = r0.get("strikes_json","[]")
+            if isinstance(sj, str):
+                try: sj = json.loads(sj)
+                except: sj = []
+            resumo[tabela] = {
+                "records": r_n,
+                "ticker": r0.get("ticker"),
+                "chain_type": r0.get("chain_type") or r0.get("greek_type"),
+                "period": r0.get("period"),
+                "strikes": len(sj),
+            }
+        else:
+            resumo[tabela] = {"records": r_n, "ticker": r0.get("ticker")}
+    return resumo
+
+
+def main():
+    parser = argparse.ArgumentParser(description="Captura Contínua cboe_server_v2")
+    parser.add_argument("--interval", type=int, default=60,
+                        help="Intervalo entre capturas (default: 60s)")
+    parser.add_argument("--local-only", action="store_true",
+                        help="Apenas nosso servidor, sem API original")
+    parser.add_argument("--ate", type=str, default="17:00",
+                        help="Horário limite (HH:MM BRT, default: 17:00)")
+    args = parser.parse_args()
+
+    out_dir = Path(OUTPUT_BASE) / hoje_str()
+    out_dir.mkdir(parents=True, exist_ok=True)
+
+    # Log consolidado
+    log_path = out_dir / "captura_log.txt"
+    log_f = open(log_path, "a", encoding="utf-8")
+
+    def log(msg: str):
+        line = f"[{hora_str()}] {msg}"
+        print(line)
+        log_f.write(line + "\n")
+        log_f.flush()
+
+    # Timestamps para poll incremental
+    last_ts_orig = int(time.time()) - 180  # 3 min atrás
+    last_ts_nosso = int(time.time()) - 180
+
+    log("=" * 80)
+    log(f"CAPTURA CONTÍNUA INICIADA")
+    log(f"Data: {hoje_str()} | Limite: {args.ate} BRT")
+    log(f"Intervalo: {args.interval}s | Local-only: {args.local_only}")
+    log(f"Salvando em: {out_dir}")
+    log("=" * 80)
+
+    ciclo = 0
+    hora_limite = args.ate
+
+    try:
+        while True:
+            # Verificar hora limite
+            agora = hora_str()
+            if agora >= hora_limite + ":00":
+                log(f"Limite {hora_limite} atingido. Encerrando.")
+                break
+
+            ciclo += 1
+            stamp = stamp_str()
+            ts_hr = hora_str()
+            since = max(int(time.time()) - 300, 0)  # últimos 5 min
+
+            log(f"\n── Ciclo #{ciclo} — {ts_hr} BRT ──")
+
+            # ── 1. NOSSO SERVIDOR (poll) ──────────────────────────
+            t0 = time.time()
+            url_nosso = (f"{API_NOSSO}/indicator-api?action=poll"
+                        f"&tables={TABELAS}&since_ts={since}")
+            raw_nosso = fetch(url_nosso)
+            t_nosso = time.time() - t0
+
+            if raw_nosso:
+                d_nosso = json.loads(raw_nosso)
+                # Salvar RAW completo
+                salvar_raw(raw_nosso, "nosso", stamp, out_dir)
+                resumo = resumir_resposta(d_nosso)
+                of_info = resumo.get("orderflow", {})
+                if isinstance(of_info, dict) and "ultimos" in of_info:
+                    for tk, vals in of_info.get("ultimos", {}).items():
+                        zgr = vals.get("zgr","?")
+                        zcvr = vals.get("zcvr","?")
+                        zg = vals.get("zero_gamma","?")
+                        ad = vals.get("agg_dex","?")
+                        log(f"  [NOSSO] {tk}: zgr={zgr} zcvr={zcvr} zg={zg} agg_dex={ad} ({t_nosso*1000:.0f}ms)")
+                else:
+                    log(f"  [NOSSO] OK ({t_nosso*1000:.0f}ms)")
+            else:
+                log(f"  [NOSSO] ❌ OFFLINE")
+
+            # ── 2. API ORIGINAL (poll, se disponível) ─────────────
+            if not args.local_only:
+                t0 = time.time()
+                since_orig = max(last_ts_orig - 60, 0)
+                url_orig = (f"{API_ORIGINAL}/indicator-api?action=poll"
+                           f"&tables={TABELAS}&since_ts={since_orig}"
+                           f"&hwid={HWID_PADRAO}&license_key={LICENSE_KEY}")
+                raw_orig = fetch(url_orig, timeout=15.0)
+                t_orig = time.time() - t0
+
+                if raw_orig:
+                    salvar_raw(raw_orig, "orig", stamp, out_dir)
+                    try:
+                        d_orig = json.loads(raw_orig)
+                        of = d_orig.get("orderflow", [])
+                        if of:
+                            # Atualizar last_ts_orig
+                            for r in of:
+                                try:
+                                    ts = int(float(r.get("timestamp", 0)))
+                                    if ts > last_ts_orig:
+                                        last_ts_orig = ts
+                                except (ValueError, TypeError):
+                                    pass
+                            # Log por ticker
+                            for tk in ["QQQ", "NQ_NDX"]:
+                                tk_recs = [r for r in of if r.get("ticker") == tk]
+                                if tk_recs:
+                                    r = tk_recs[-1]
+                                    log(f"  [ORIG ] {tk}: zgr={r.get('zgr','?')} zcvr={r.get('zcvr','?')} agg_dex={r.get('agg_dex','?')} ({t_orig*1000:.0f}ms, {len(tk_recs)} recs)")
+                                else:
+                                    log(f"  [ORIG ] {tk}: sem dados ({t_orig*1000:.0f}ms)")
+                        else:
+                            log(f"  [ORIG ] OK sem orderflow ({t_orig*1000:.0f}ms)")
+                    except json.JSONDecodeError:
+                        log(f"  [ORIG ] parse error ({t_orig*1000:.0f}ms)")
+                else:
+                    log(f"  [ORIG ] ❌ OFFLINE")
+
+            # ── 3. ESTATÍSTICAS ───────────────────────────────────
+            elapsed = int(time.time() - (int(time.time()) - since))
+            log(f"  ── Aguardando {args.interval}s (desde={since}, janela={elapsed}s) ──")
+
+            time.sleep(args.interval)
+
+    except KeyboardInterrupt:
+        log(f"\n\nCaptura interrompida manualmente. {ciclo} ciclos.")
+    finally:
+        log(f"=== FIM: {ciclo} ciclos em {hoje_str()} ===")
+        log_f.close()
+        print(f"\nLog salvo: {log_path}")
+        print(f"Dados em: {out_dir}")
+
+
+if __name__ == "__main__":
+    sys.stdout.reconfigure(encoding='utf-8')
+    main()

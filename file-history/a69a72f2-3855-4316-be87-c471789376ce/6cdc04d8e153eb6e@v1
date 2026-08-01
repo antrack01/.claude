@@ -1,0 +1,820 @@
+using System;
+using System.Collections.Generic;
+using System.ComponentModel;
+using System.ComponentModel.DataAnnotations;
+using System.Globalization;
+using System.IO;
+using System.Net;
+using System.Text;
+using System.Threading;
+using Brush = System.Windows.Media.Brush;
+using Brushes = System.Windows.Media.Brushes;
+using System.Windows.Media;
+using System.Xml.Serialization;
+using NinjaTrader.Core;
+using NinjaTrader.Gui;
+using NinjaTrader.Gui.Chart;
+using NinjaTrader.Gui.NinjaScript;
+using NinjaTrader.NinjaScript;
+using SharpDX;
+using SharpDX.Direct2D1;
+using SharpDX.DirectWrite;
+
+namespace NinjaTrader.NinjaScript.Indicators
+{
+    public class RT_OptionsSentiment_Local : Indicator
+    {
+        private Dictionary<long, OptionsSentimentRecordLocal> dataByTimestamp = new Dictionary<long, OptionsSentimentRecordLocal>();
+        private Dictionary<DateTime, List<OptionsSentimentRecordLocal>> dataByDate = new Dictionary<DateTime, List<OptionsSentimentRecordLocal>>();
+        private Dictionary<long, OptionsSentimentRecordLocal> barRecordCache = new Dictionary<long, OptionsSentimentRecordLocal>();
+        private OptionsSentimentRecordLocal latestData;
+        private string statusMessage = "Initializing...";
+        private bool dataLoaded;
+        private int totalRecords;
+        private long lastLoadedTimestamp;
+        private object dataLock = new object();
+        private TimeZoneInfo easternTimeZone;
+
+        private System.Threading.Timer dbPollTimer;
+        private volatile bool isPolling;
+        private volatile bool hasNewData;
+        private int pollErrorCount;
+        private object lockObject = new object();
+        private bool isConnected = false;
+
+        private TextFormat legendTextFormat;
+        private TextFormat percentTextFormat;
+        private TextFormat switchTextFormat;
+        private TextFormat errorTextFormat;
+        private SharpDX.Direct2D1.SolidColorBrush errorBackgroundBrush;
+        private SharpDX.Direct2D1.SolidColorBrush errorBorderBrush;
+        private SharpDX.Direct2D1.SolidColorBrush errorTextBrush;
+        private SharpDX.Direct2D1.SolidColorBrush callAreaBrush;
+        private SharpDX.Direct2D1.SolidColorBrush callLineBrush;
+        private SharpDX.Direct2D1.SolidColorBrush putAreaBrush;
+        private SharpDX.Direct2D1.SolidColorBrush putLineBrush;
+        private SharpDX.Direct2D1.SolidColorBrush zeroLineBrush;
+        private SharpDX.Direct2D1.SolidColorBrush switchLineBrush;
+        private SharpDX.Direct2D1.SolidColorBrush panelBackgroundBrush;
+        private SharpDX.Direct2D1.SolidColorBrush legendBackgroundBrush;
+        private SharpDX.Direct2D1.SolidColorBrush whiteTextBrush;
+        private SharpDX.Direct2D1.SolidColorBrush callTextBrush;
+        private SharpDX.Direct2D1.SolidColorBrush putTextBrush;
+
+        private readonly List<float> renderXPoints = new List<float>(512);
+        private readonly List<double> renderCallValues = new List<double>(512);
+        private readonly List<double> renderPutValues = new List<double>(512);
+
+        protected override void OnStateChange()
+        {
+            if (State == State.SetDefaults)
+            {
+                Description = "RT Options Sentiment V3 - LOCAL EDITION";
+                Name = "RT OptionsSentiment Local";
+                Calculate = Calculate.OnBarClose;
+                IsOverlay = false;
+                DisplayInDataBox = true;
+                DrawOnPricePanel = false;
+                PaintPriceMarkers = false;
+                ScaleJustification = ScaleJustification.Right;
+                IsSuspendedWhileInactive = false;
+
+                ServerUrl = @"http://127.0.0.1:8081";
+                CsvPath = @"D:\SPECT\RTI-Local\sample_gamma_levels.csv";
+                Ticker = "NQ_NDX";
+                PollIntervalMs = 15000;
+                DataSource = SentimentDataSourceLocal.GammaImbalance;
+                DTEMode = SentimentDTELocal.ZeroDTE;
+                FilterMode = SentimentFilterLocal.All;
+
+                CallAreaColor = Brushes.Lime;
+                PutAreaColor = Brushes.Magenta;
+                AreaOpacity = 60;
+                ZeroLineColor = Brushes.Gray;
+                ShowSwitchLabels = true;
+                SwitchFontSize = 9;
+                SwitchLineColor = Brushes.Yellow;
+                ShowPercentage = true;
+                PercentFontSize = 12;
+                ShowLegend = true;
+                LegendFontSize = 10;
+                EnforceSessionTime = false;
+
+                AddPlot(new Stroke(Brushes.Lime, 2), PlotStyle.Line, "CallValue");
+                AddPlot(new Stroke(Brushes.Magenta, 2), PlotStyle.Line, "PutValue");
+            }
+            else if (State == State.Configure)
+            {
+                try { easternTimeZone = TimeZoneInfo.FindSystemTimeZoneById("Eastern Standard Time"); } catch { }
+            }
+            else if (State == State.DataLoaded)
+            {
+                LoadFromServer(); // PATCH#HTTP-MIGRATION: substituído LoadCsv() — conecta ao caminho HTTP já implementado
+                dbPollTimer = new System.Threading.Timer(OnPollTimerElapsed, null, PollIntervalMs, PollIntervalMs);
+            }
+            else if (State == State.Terminated)
+            {
+                if (dbPollTimer != null) { dbPollTimer.Dispose(); dbPollTimer = null; }
+                DisposeDxResources();
+            }
+        }
+
+        private void DisposeDxResources()
+        {
+            if (legendTextFormat != null) { legendTextFormat.Dispose(); legendTextFormat = null; }
+            if (percentTextFormat != null) { percentTextFormat.Dispose(); percentTextFormat = null; }
+            if (switchTextFormat != null) { switchTextFormat.Dispose(); switchTextFormat = null; }
+            if (errorTextFormat != null) { errorTextFormat.Dispose(); errorTextFormat = null; }
+            if (errorBackgroundBrush != null) { errorBackgroundBrush.Dispose(); errorBackgroundBrush = null; }
+            if (errorBorderBrush != null) { errorBorderBrush.Dispose(); errorBorderBrush = null; }
+            if (errorTextBrush != null) { errorTextBrush.Dispose(); errorTextBrush = null; }
+            if (callAreaBrush != null) { callAreaBrush.Dispose(); callAreaBrush = null; }
+            if (callLineBrush != null) { callLineBrush.Dispose(); callLineBrush = null; }
+            if (putAreaBrush != null) { putAreaBrush.Dispose(); putAreaBrush = null; }
+            if (putLineBrush != null) { putLineBrush.Dispose(); putLineBrush = null; }
+            if (zeroLineBrush != null) { zeroLineBrush.Dispose(); zeroLineBrush = null; }
+            if (switchLineBrush != null) { switchLineBrush.Dispose(); switchLineBrush = null; }
+            if (panelBackgroundBrush != null) { panelBackgroundBrush.Dispose(); panelBackgroundBrush = null; }
+            if (legendBackgroundBrush != null) { legendBackgroundBrush.Dispose(); legendBackgroundBrush = null; }
+            if (whiteTextBrush != null) { whiteTextBrush.Dispose(); whiteTextBrush = null; }
+            if (callTextBrush != null) { callTextBrush.Dispose(); callTextBrush = null; }
+            if (putTextBrush != null) { putTextBrush.Dispose(); putTextBrush = null; }
+        }
+
+        private void EnsureDxResources()
+        {
+            if (RenderTarget == null) return;
+            if (legendTextFormat == null || legendTextFormat.IsDisposed)
+                legendTextFormat = new TextFormat(Globals.DirectWriteFactory, "Consolas", LegendFontSize);
+            if (percentTextFormat == null || percentTextFormat.IsDisposed)
+                percentTextFormat = new TextFormat(Globals.DirectWriteFactory, "Arial", FontWeight.Bold, FontStyle.Normal, PercentFontSize);
+            if (switchTextFormat == null || switchTextFormat.IsDisposed)
+            {
+                switchTextFormat = new TextFormat(Globals.DirectWriteFactory, "Arial", FontWeight.Bold, FontStyle.Normal, SwitchFontSize);
+                switchTextFormat.TextAlignment = TextAlignment.Center;
+            }
+            if (errorTextFormat == null || errorTextFormat.IsDisposed)
+                errorTextFormat = new TextFormat(Globals.DirectWriteFactory, "Arial", FontWeight.Bold, FontStyle.Normal, 14);
+
+            Color4 callColor = BrushToColor4(CallAreaColor);
+            Color4 putColor = BrushToColor4(PutAreaColor);
+            Color4 zeroColor = BrushToColor4(ZeroLineColor);
+            Color4 switchColor = BrushToColor4(SwitchLineColor);
+
+            Color4 callArea = callColor; callArea.Alpha = AreaOpacity / 100f;
+            Color4 callLine = callColor; callLine.Alpha = Math.Min(1f, callArea.Alpha + 0.3f);
+            Color4 putArea = putColor; putArea.Alpha = AreaOpacity / 100f;
+            Color4 putLine = putColor; putLine.Alpha = Math.Min(1f, putArea.Alpha + 0.3f);
+            zeroColor.Alpha = 0.5f;
+
+            RefreshBrush(ref errorBackgroundBrush, new Color4(0.2f, 0, 0, 0.85f));
+            RefreshBrush(ref errorBorderBrush, new Color4(1f, 0.3f, 0.3f, 1f));
+            RefreshBrush(ref errorTextBrush, new Color4(1f, 0.4f, 0.4f, 1f));
+            RefreshBrush(ref callAreaBrush, callArea);
+            RefreshBrush(ref callLineBrush, callLine);
+            RefreshBrush(ref putAreaBrush, putArea);
+            RefreshBrush(ref putLineBrush, putLine);
+            RefreshBrush(ref zeroLineBrush, zeroColor);
+            RefreshBrush(ref switchLineBrush, switchColor);
+            RefreshBrush(ref panelBackgroundBrush, new Color4(0, 0, 0, 0.6f));
+            RefreshBrush(ref legendBackgroundBrush, new Color4(0, 0, 0, 0.5f));
+            RefreshBrush(ref whiteTextBrush, SharpDX.Color.White);
+            RefreshBrush(ref callTextBrush, callColor);
+            RefreshBrush(ref putTextBrush, putColor);
+        }
+
+        private void RefreshBrush(ref SharpDX.Direct2D1.SolidColorBrush brush, Color4 color)
+        {
+            if (RenderTarget == null) return;
+            if (brush == null || brush.IsDisposed)
+                brush = new SharpDX.Direct2D1.SolidColorBrush(RenderTarget, color);
+            else if (brush.Color != color)
+                brush.Color = color;
+        }
+
+        private Color4 BrushToColor4(System.Windows.Media.Brush brush)
+        {
+            var scb = brush as System.Windows.Media.SolidColorBrush;
+            if (scb != null)
+            {
+                var c = scb.Color;
+                return new Color4(c.R / 255f, c.G / 255f, c.B / 255f, c.A / 255f);
+            }
+            return SharpDX.Color.White;
+        }
+
+        private void RebuildLookupCaches()
+        {
+            lock (dataLock)
+            {
+                foreach (var list in dataByDate.Values) list.Sort((a, b) => a.Timestamp.CompareTo(b.Timestamp));
+                barRecordCache.Clear();
+                totalRecords = dataByTimestamp.Count;
+                dataLoaded = totalRecords > 0;
+            }
+        }
+
+        private void OnPollTimerElapsed(object state)
+        {
+            if (isPolling) return;
+            lock (lockObject) { if (isPolling) return; isPolling = true; }
+            try
+            {
+                LoadFromServer(); // PATCH#HTTP-MIGRATION: substituído LoadCsv() — polling via HTTP com filtro por ticker e since_ts
+            }
+            catch (Exception ex) { Print("RT OptionsSentiment Timer Error: " + ex.Message); }
+            finally { lock (lockObject) { isPolling = false; } }
+        }
+
+        private bool LoadFromServer()
+        {
+            try
+            {
+                string url = ServerUrl + "/indicator-api?action=data&tables=orderflow&last=1000&ticker=" + Ticker;
+                HttpWebRequest request = (HttpWebRequest)WebRequest.Create(url);
+                request.Timeout = 10000; request.Method = "GET";
+                using (HttpWebResponse response = (HttpWebResponse)request.GetResponse())
+                using (StreamReader reader = new StreamReader(response.GetResponseStream()))
+                {
+                    string json = reader.ReadToEnd();
+                    int newRecords = ParseServerJson(json);
+                    if (newRecords > 0) { RebuildLookupCaches(); hasNewData = true; }
+                    isConnected = true;
+                    statusMessage = "HTTP | " + totalRecords + " records";
+                    return true;
+                }
+            }
+            catch (Exception ex) { isConnected = false; statusMessage = "HTTP Error: " + ex.Message; Print("RT OptionsSentiment HTTP Error: " + ex.Message); return false; }
+        }
+
+        private int ParseServerJson(string json)
+        {
+            int count = 0;
+            try
+            {
+                string tableKey = "\"orderflow\"";
+                int tableStart = json.IndexOf(tableKey);
+                if (tableStart < 0) return 0;
+                int rowsStart = json.IndexOf("[", tableStart);
+                if (rowsStart < 0) return 0;
+                int rowsEnd = FindMatchingBracket(json, rowsStart);
+                if (rowsEnd < 0) return 0;
+                string rowsJson = json.Substring(rowsStart + 1, rowsEnd - rowsStart - 1);
+
+                int depth = 0; int objStart = -1;
+                for (int i = 0; i < rowsJson.Length; i++)
+                {
+                    if (rowsJson[i] == '{') { if (depth == 0) objStart = i; depth++; }
+                    else if (rowsJson[i] == '}') { depth--; if (depth == 0 && objStart >= 0) { ProcessRecord(rowsJson.Substring(objStart, i - objStart + 1)); count++; objStart = -1; } }
+                }
+            }
+            catch (Exception ex) { Print("RT OptionsSentiment Parse Error: " + ex.Message); }
+            return count;
+        }
+
+        private int FindMatchingBracket(string json, int start)
+        {
+            int depth = 0;
+            for (int i = start; i < json.Length; i++) { if (json[i] == '[') depth++; else if (json[i] == ']') { depth--; if (depth == 0) return i; } }
+            return -1;
+        }
+
+        private void ProcessRecord(string objStr)
+        {
+            var dict = ParseFlatJson(objStr);
+            if (dict == null) return;
+            long ts = ParseLong(dict, "timestamp");
+            if (ts <= 0) return;
+
+            // Filtrar por ticker configurado
+            string recTicker = GetStr(dict, "ticker");
+            if (!string.IsNullOrEmpty(Ticker) && !string.IsNullOrEmpty(recTicker) && !recTicker.Equals(Ticker, StringComparison.OrdinalIgnoreCase))
+                return;
+
+            // BUG FIX 1: Filtro de data aplicado ANTES de inserir no índice
+            // Sem isso, registros de outros dias entram em dataByDate com campos zerados
+            // e FindDataForBar pode retorná-los para barras do dia corrente, zerando o gráfico
+            DateTime rowDate2;
+            string dateStr = GetStr(dict, "date");
+            if (!string.IsNullOrEmpty(dateStr) && DateTime.TryParseExact(dateStr, "yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture, System.Globalization.DateTimeStyles.None, out rowDate2))
+            { if (rowDate2.Date != DateTime.Today) return; }
+            else { var dt2 = DateTimeOffset.FromUnixTimeSeconds(ts).LocalDateTime; if (dt2.Date != DateTime.Today) return; }
+
+            OptionsSentimentRecordLocal record;
+            lock (dataLock)
+            {
+                if (!dataByTimestamp.TryGetValue(ts, out record))
+                {
+                    record = new OptionsSentimentRecordLocal();
+                    record.Timestamp = ts;
+                    record.DateTime = GetStr(dict, "datetime");
+                    record.Date = GetStr(dict, "date");
+                    record.SessionDate = ParseSessionDate(record.Date, ts);
+                    dataByTimestamp[record.Timestamp] = record;
+                    List<OptionsSentimentRecordLocal> list; if (!dataByDate.TryGetValue(record.SessionDate, out list)) { list = new List<OptionsSentimentRecordLocal>(); dataByDate[record.SessionDate] = list; }
+                    list.Add(record);
+                }
+            }
+
+            double spot = ParseDouble(dict, "spot"); if (spot > 0) record.Spot = spot;
+            record.AggDex = ParseDouble(dict, "agg_dex"); record.OneAggDex = ParseDouble(dict, "one_agg_dex");
+            record.AggCallDex = ParseDouble(dict, "agg_call_dex"); record.OneAggCallDex = ParseDouble(dict, "one_agg_call_dex");
+            record.AggPutDex = ParseDouble(dict, "agg_put_dex"); record.OneAggPutDex = ParseDouble(dict, "one_agg_put_dex");
+            record.NetDex = ParseDouble(dict, "net_dex"); record.OneNetDex = ParseDouble(dict, "one_net_dex");
+            record.NetCallDex = ParseDouble(dict, "net_call_dex"); record.OneNetCallDex = ParseDouble(dict, "one_net_call_dex");
+            record.NetPutDex = ParseDouble(dict, "net_put_dex"); record.OneNetPutDex = ParseDouble(dict, "one_net_put_dex");
+            record.Zgr = ParseDouble(dict, "zgr"); record.Ogr = ParseDouble(dict, "ogr");
+            record.Zcvr = ParseDouble(dict, "zcvr"); record.Ocvr = ParseDouble(dict, "ocvr");
+
+            // BUG FIX 3: atualiza latestData apenas se o registro tem dados reais (zgr ou agg_call_dex não-zero)
+            // O primeiro registro do servidor retorna zgr=0.0/zcvr=0.0, causando CALLS 0%/PUTS 100%
+            lock (dataLock)
+            {
+                bool hasRealData = (record.Zgr != 0 || record.Ogr != 0 || record.Zcvr != 0 ||
+                                    record.AggCallDex != 0 || record.AggPutDex != 0);
+                if (record.Timestamp >= lastLoadedTimestamp && hasRealData)
+                {
+                    lastLoadedTimestamp = record.Timestamp;
+                    latestData = record;
+                }
+                else if (latestData == null && hasRealData)
+                {
+                    latestData = record;
+                }
+            }
+        }
+
+        private DateTime lastCsvWrite = DateTime.MinValue;
+        private string ActiveCsvPath;
+        private void LoadCsv()
+        {
+            try
+            {
+                // Try per-ticker CSV first (NQ_NDX.csv, QQQ.csv, etc.)
+                string tickerPath = Path.Combine(Path.GetDirectoryName(CsvPath), Ticker + ".csv");
+                string csvFile = File.Exists(tickerPath) ? tickerPath : (File.Exists(CsvPath) ? CsvPath : null);
+                if (csvFile == null) { statusMessage = "CSV not found"; return; }
+                var lastWrite = File.GetLastWriteTime(csvFile);
+                if (lastWrite <= lastCsvWrite) return;
+                lastCsvWrite = lastWrite;
+                statusMessage = "Loading CSV...";
+                // Retry para evitar erro de file lock (server escrevendo CSV)
+                string[] lines = null;
+                for (int retry = 0; retry < 3; retry++)
+                {
+                    try { lines = File.ReadAllLines(csvFile); break; }
+                    catch (IOException) { System.Threading.Thread.Sleep(50); }
+                }
+                if (lines == null) { statusMessage = "CSV locked"; return; }
+                if (lines.Length < 2) { statusMessage = "Empty CSV"; return; }
+                string[] hdr = PL(lines[0]); var col = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+                for (int i = 0; i < hdr.Length; i++) col[hdr[i].Trim()] = i;
+                var newByTs = new Dictionary<long, OptionsSentimentRecordLocal>();
+                var newByDate = new Dictionary<DateTime, List<OptionsSentimentRecordLocal>>();
+                long maxTs = 0;
+                for (int i = 1; i < lines.Length; i++)
+                {
+                    if (string.IsNullOrWhiteSpace(lines[i])) continue;
+                    string[] f = PL(lines[i]); if (f.Length < 5) continue;
+                    long ts = GL(f, col, "timestamp"); if (ts <= 0) continue;
+                    var r = new OptionsSentimentRecordLocal();
+                    r.Timestamp = ts; r.DateTime = GS(f, col, "datetime"); r.Date = GS(f, col, "date");
+                    r.SessionDate = ParseSessionDate(r.Date, ts); r.Spot = GD(f, col, "spot");
+
+                    // Filtrar por ticker configurado
+                    string rowTicker = GS(f, col, "ticker");
+                    if (!string.IsNullOrEmpty(Ticker) && !rowTicker.Equals(Ticker, StringComparison.OrdinalIgnoreCase))
+                        continue;
+
+                    // Filtrar: so carregar dados do dia corrente
+                    DateTime rowDate;
+                    if (!DateTime.TryParseExact(r.Date, "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out rowDate))
+                        rowDate = DateTimeOffset.FromUnixTimeSeconds(ts).DateTime.Date;
+                    if (rowDate.Date != DateTime.Today) continue;
+
+                    r.AggDex = GD(f, col, "agg_dex"); r.OneAggDex = GD(f, col, "one_agg_dex");
+                    r.AggCallDex = GD(f, col, "agg_call_dex"); r.OneAggCallDex = GD(f, col, "one_agg_call_dex");
+                    r.AggPutDex = GD(f, col, "agg_put_dex"); r.OneAggPutDex = GD(f, col, "one_agg_put_dex");
+                    r.NetDex = GD(f, col, "net_dex"); r.OneNetDex = GD(f, col, "one_net_dex");
+                    r.NetCallDex = GD(f, col, "net_call_dex"); r.OneNetCallDex = GD(f, col, "one_net_call_dex");
+                    r.NetPutDex = GD(f, col, "net_put_dex"); r.OneNetPutDex = GD(f, col, "one_net_put_dex");
+                    r.Zgr = GD(f, col, "zgr"); r.Ogr = GD(f, col, "ogr"); r.Zcvr = GD(f, col, "zcvr"); r.Ocvr = GD(f, col, "ocvr");
+                    newByTs[r.Timestamp] = r;
+                    List<OptionsSentimentRecordLocal> dl;
+                    if (!newByDate.TryGetValue(r.SessionDate, out dl)) { dl = new List<OptionsSentimentRecordLocal>(); newByDate[r.SessionDate] = dl; }
+                    dl.Add(r);
+                    if (ts > maxTs) maxTs = ts;
+                }
+                foreach (var list in newByDate.Values) list.Sort((a, b) => a.Timestamp.CompareTo(b.Timestamp));
+                OptionsSentimentRecordLocal newLatest = maxTs > 0 && newByTs.ContainsKey(maxTs) ? newByTs[maxTs] : null;
+                lock (dataLock)
+                {
+                    dataByTimestamp = newByTs;
+                    dataByDate = newByDate;
+                    barRecordCache.Clear();
+                    latestData = newLatest;
+                    totalRecords = newByTs.Count;
+                    lastLoadedTimestamp = maxTs;
+                    dataLoaded = totalRecords > 0;
+                }
+                statusMessage = "CSV | " + totalRecords + " records";
+                Print(statusMessage);
+            }
+            catch (Exception ex) { statusMessage = "CSV Error: " + ex.Message; Print(statusMessage); }
+        }
+
+        private string[] PL(string l) { var f = new List<string>(); bool q = false; var c = new StringBuilder(); foreach (char ch in l) { if (ch == '"') { q = !q; continue; } if (ch == ',' && !q) { f.Add(c.ToString()); c.Clear(); continue; } c.Append(ch); } f.Add(c.ToString()); return f.ToArray(); }
+        private string GS(string[] f, Dictionary<string, int> c, string k) { return c.ContainsKey(k) && c[k] < f.Length ? f[c[k]] : ""; }
+        private double GD(string[] f, Dictionary<string, int> c, string k) { if (!c.ContainsKey(k) || c[k] >= f.Length) return 0; double r; double.TryParse(f[c[k]], NumberStyles.Any, CultureInfo.InvariantCulture, out r); return r; }
+        private long GL(string[] f, Dictionary<string, int> c, string k) { if (!c.ContainsKey(k) || c[k] >= f.Length) return 0; long r; long.TryParse(f[c[k]], out r); return r; }
+
+        private Dictionary<string, string> ParseFlatJson(string objStr)
+        {
+            var dict = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+            int i = 1, len = objStr.Length;
+            while (i < len - 1)
+            {
+                while (i < len && (objStr[i] == ' ' || objStr[i] == '\t' || objStr[i] == '\r' || objStr[i] == '\n' || objStr[i] == ',')) i++;
+                if (i >= len - 1) break;
+                if (objStr[i] != '"') { i++; continue; }
+                i++; int start = i;
+                while (i < len && objStr[i] != '"') i++;
+                string key = objStr.Substring(start, i - start); i++;
+                while (i < len && (objStr[i] == ' ' || objStr[i] == ':')) i++;
+                if (i >= len) break;
+                string val;
+                if (objStr[i] == '"') { i++; var sb = new StringBuilder(); while (i < len && objStr[i] != '"') { if (objStr[i] == '\\' && i + 1 < len) { i++; sb.Append(objStr[i]); } else sb.Append(objStr[i]); i++; } val = sb.ToString(); i++; }
+                else if (objStr[i] == 'n' && i + 3 < len && objStr.Substring(i, 4) == "null") { val = ""; i += 4; }
+                else { int vs = i; while (i < len && objStr[i] != ',' && objStr[i] != '}' && objStr[i] != ' ' && objStr[i] != '\t') i++; val = objStr.Substring(vs, i - vs).Trim(); }
+                if (!string.IsNullOrEmpty(key)) dict[key] = val;
+            }
+            return dict;
+        }
+        private string GetStr(Dictionary<string, string> d, string key) { return d.ContainsKey(key) ? d[key] : ""; }
+        private double ParseDouble(Dictionary<string, string> d, string key) { if (!d.ContainsKey(key) || string.IsNullOrEmpty(d[key])) return 0; double n; double.TryParse(d[key], NumberStyles.Any, CultureInfo.InvariantCulture, out n); return n; }
+        private long ParseLong(Dictionary<string, string> d, string key) { if (!d.ContainsKey(key) || string.IsNullOrEmpty(d[key])) return 0; long n; long.TryParse(d[key].Trim('"'), out n); return n; }
+        private DateTime ParseSessionDate(string dateValue, long timestamp)
+        {
+            DateTime dt; if (!string.IsNullOrEmpty(dateValue) && DateTime.TryParse(dateValue, CultureInfo.InvariantCulture, DateTimeStyles.AssumeLocal, out dt)) return dt.Date;
+            try { return DateTimeOffset.FromUnixTimeSeconds(timestamp).LocalDateTime.Date; } catch { return Globals.Now.Date; }
+        }
+
+        private void GetCallPutValues(OptionsSentimentRecordLocal record, out double callVal, out double putVal)
+        {
+            callVal = 0; putVal = 0; if (record == null) return;
+            bool is1DTE = DTEMode == SentimentDTELocal.OneDTE;
+            switch (DataSource)
+            {
+                case SentimentDataSourceLocal.AggregatedDelta: callVal = is1DTE ? record.OneAggCallDex : record.AggCallDex; putVal = is1DTE ? record.OneAggPutDex : record.AggPutDex; break;
+                case SentimentDataSourceLocal.NetDelta: callVal = is1DTE ? record.OneNetCallDex : record.NetCallDex; putVal = is1DTE ? record.OneNetPutDex : record.NetPutDex; break;
+                case SentimentDataSourceLocal.GammaImbalance:
+                    // Valor líquido único (zgr/ogr) — positivo = acima do zero, negativo = abaixo
+                    double g = is1DTE ? record.Ogr : record.Zgr;
+                    if (g >= 0) { callVal = g; putVal = 0; } else { callVal = 0; putVal = g; }
+                    break;
+                case SentimentDataSourceLocal.Convexity: double cv = is1DTE ? record.Ocvr : record.Zcvr; if (cv >= 0) { callVal = cv; putVal = 0; } else { callVal = 0; putVal = cv; } break;
+            }
+            if (FilterMode == SentimentFilterLocal.BuyOnly) putVal = 0;
+            else if (FilterMode == SentimentFilterLocal.SellOnly) callVal = 0;
+        }
+
+        private OptionsSentimentRecordLocal FindDataForBar(DateTime barTime)
+        {
+            lock (dataLock)
+            {
+                if (dataByTimestamp.Count == 0) return null;
+                long ts = new DateTimeOffset(barTime).ToUnixTimeSeconds();
+                OptionsSentimentRecordLocal cached; if (barRecordCache.TryGetValue(ts, out cached)) return cached;
+                List<OptionsSentimentRecordLocal> list; if (!dataByDate.TryGetValue(barTime.Date, out list) || list.Count == 0) return null;
+                int lo = 0, hi = list.Count - 1; while (lo <= hi) { int mid = lo + (hi - lo) / 2; long t = list[mid].Timestamp; if (t < ts) lo = mid + 1; else { if (t <= ts) { barRecordCache[ts] = list[mid]; return list[mid]; } hi = mid - 1; } }
+                OptionsSentimentRecordLocal best = null; long bestDiff = long.MaxValue;
+                if (hi >= 0) { best = list[hi]; bestDiff = Math.Abs(ts - best.Timestamp); }
+                if (lo < list.Count) { var alt = list[lo]; long d = Math.Abs(ts - alt.Timestamp); if (d < bestDiff) { best = alt; bestDiff = d; } }
+                if (best != null && bestDiff <= 900) { barRecordCache[ts] = best; return best; }
+                return null;
+            }
+        }
+
+        private bool IsWithinSessionHours(DateTime time)
+        {
+            if (easternTimeZone == null) return true;
+            try { TimeSpan td = TimeZoneInfo.ConvertTime(time, easternTimeZone).TimeOfDay; return td >= new TimeSpan(9, 30, 0) && td <= new TimeSpan(16, 0, 0); } catch { return true; }
+        }
+
+        protected override void OnBarUpdate()
+        {
+            if (hasNewData) { hasNewData = false; }
+            if (CurrentBar < 0) return;
+            var record = FindDataForBar(Time[0]);
+            if (record != null)
+            {
+                double callVal, putVal;
+                GetCallPutValues(record, out callVal, out putVal);
+                // SCALE FIX: normalizar para -100/+100 nos plots do NinjaTrader
+                // Os Values[] definem o eixo direito — sem normalização o eixo assume a escala bruta do zgr (±500)
+                double absCall = Math.Abs(callVal);
+                double absPut  = Math.Abs(putVal);
+                double total   = absCall + absPut;
+                if (total > 0)
+                {
+                    Values[0][0] =  (absCall / total) * 100.0;  // call%  0..+100
+                    Values[1][0] = -(absPut  / total) * 100.0;  // put%   0..-100
+                }
+                else
+                {
+                    Values[0][0] = 0;
+                    Values[1][0] = 0;
+                }
+            }
+        }
+
+        protected override void OnRender(ChartControl chartControl, ChartScale chartScale)
+        {
+            base.OnRender(chartControl, chartScale);
+            if (RenderTarget == null || ChartBars == null) return;
+            EnsureDxResources();
+            if (!dataLoaded)
+            {
+                float x = ChartPanel.X + 20, y = ChartPanel.Y + 20;
+                RenderTarget.FillRectangle(new RectangleF(x, y, 350, 60), errorBackgroundBrush);
+                RenderTarget.DrawRectangle(new RectangleF(x, y, 350, 60), errorBorderBrush, 2);
+                RenderTarget.DrawText(statusMessage, errorTextFormat, new RectangleF(x + 10, y + 8, 330, 22), errorTextBrush);
+                RenderTarget.DrawText(isConnected ? "Server Connected" : "Using CSV Data", errorTextFormat, new RectangleF(x + 10, y + 32, 330, 22), errorTextBrush);
+                return;
+            }
+            DrawAreaChart(chartControl, chartScale);
+            if (ShowSwitchLabels) DrawSwitchPoints(chartControl, chartScale);
+            if (ShowPercentage && latestData != null) DrawPercentageLabel(chartControl, chartScale);
+            if (ShowLegend) DrawInfoLegend(chartControl, chartScale);
+        }
+
+        private void DrawAreaChart(ChartControl chartControl, ChartScale chartScale)
+        {
+            try
+            {
+                int from = ChartBars.FromIndex, to = ChartBars.ToIndex;
+                float zeroY = (float)chartScale.GetYByValue(0);
+                renderXPoints.Clear(); renderCallValues.Clear(); renderPutValues.Clear();
+                for (int i = from; i <= to; i++)
+                {
+                    if (i < 0 || i >= Bars.Count) continue;
+                    DateTime time = Bars.GetTime(i);
+                    if (EnforceSessionTime && !IsWithinSessionHours(time)) continue;
+                    var record = FindDataForBar(time); double callVal = 0, putVal = 0;
+                    if (record != null) GetCallPutValues(record, out callVal, out putVal);
+                    renderXPoints.Add((float)chartControl.GetXByBarIndex(ChartBars, i));
+                    renderCallValues.Add(callVal); renderPutValues.Add(putVal);
+                }
+                if (renderXPoints.Count >= 2)
+                {
+                    using (var geo = BuildAreaGeometry(chartScale, renderXPoints, renderCallValues, zeroY)) { if (geo != null) RenderTarget.FillGeometry(geo, callAreaBrush); }
+                    using (var geo = BuildAreaGeometry(chartScale, renderXPoints, renderPutValues, zeroY)) { if (geo != null) RenderTarget.FillGeometry(geo, putAreaBrush); }
+                    DrawSeriesLines(chartScale, renderXPoints, renderCallValues, callLineBrush);
+                    DrawSeriesLines(chartScale, renderXPoints, renderPutValues, putLineBrush);
+                    RenderTarget.DrawLine(new Vector2(renderXPoints[0], zeroY), new Vector2(renderXPoints[renderXPoints.Count - 1], zeroY), zeroLineBrush, 1);
+                }
+            }
+            catch (Exception ex) { Print("RT OptionsSentiment Area render error: " + ex.Message); }
+        }
+
+        private SharpDX.Direct2D1.PathGeometry BuildAreaGeometry(ChartScale chartScale, List<float> xPoints, List<double> values, float zeroY)
+        {
+            if (xPoints.Count < 2 || values.Count < 2) return null;
+            var geo = new SharpDX.Direct2D1.PathGeometry(RenderTarget.Factory);
+            using (var sink = geo.Open())
+            {
+                bool hasData = false;
+                for (int i = 0; i < xPoints.Count - 1; i++)
+                {
+                    double v1 = values[i], v2 = values[i + 1]; if (v1 == 0 && v2 == 0) continue;
+                    float x1 = xPoints[i], x2 = xPoints[i + 1];
+                    float y1 = (float)chartScale.GetYByValue(v1), y2 = (float)chartScale.GetYByValue(v2);
+                    sink.BeginFigure(new Vector2(x1, zeroY), FigureBegin.Filled);
+                    sink.AddLine(new Vector2(x1, y1)); sink.AddLine(new Vector2(x2, y2)); sink.AddLine(new Vector2(x2, zeroY));
+                    sink.EndFigure(FigureEnd.Closed); hasData = true;
+                }
+                sink.Close();
+                if (!hasData) { geo.Dispose(); return null; }
+            }
+            return geo;
+        }
+
+        private void DrawSeriesLines(ChartScale chartScale, List<float> xPoints, List<double> values, SharpDX.Direct2D1.SolidColorBrush lineBrush)
+        {
+            if (lineBrush == null) return;
+            for (int i = 0; i < xPoints.Count - 1; i++)
+            {
+                double v1 = values[i], v2 = values[i + 1]; if (v1 == 0 && v2 == 0) continue;
+                RenderTarget.DrawLine(new Vector2(xPoints[i], (float)chartScale.GetYByValue(v1)), new Vector2(xPoints[i + 1], (float)chartScale.GetYByValue(v2)), lineBrush, 1.5f);
+            }
+        }
+
+        private void DrawSwitchPoints(ChartControl chartControl, ChartScale chartScale)
+        {
+            try
+            {
+                int from = ChartBars.FromIndex, to = ChartBars.ToIndex; bool prevCallsDominant = false; bool hadPrev = false;
+                float panelTop = ChartPanel.Y; float panelBottom = ChartPanel.Y + ChartPanel.H;
+                for (int i = from; i <= to; i++)
+                {
+                    if (i < 0 || i >= Bars.Count) continue;
+                    DateTime time = Bars.GetTime(i); if (EnforceSessionTime && !IsWithinSessionHours(time)) continue;
+                    var record = FindDataForBar(time); if (record == null) continue;
+                    double callVal, putVal; GetCallPutValues(record, out callVal, out putVal);
+                    double absCall = Math.Abs(callVal), absPut = Math.Abs(putVal); if (absCall == 0 && absPut == 0) continue;
+                    bool callsDominant = absCall >= absPut;
+                    if (hadPrev && callsDominant != prevCallsDominant)
+                    {
+                        float x = (float)chartControl.GetXByBarIndex(ChartBars, i);
+                        float dashLen = 4, gapLen = 3;
+                        for (float y = panelTop; y < panelBottom; y += dashLen + gapLen) { float y2 = Math.Min(y + dashLen, panelBottom); RenderTarget.DrawLine(new Vector2(x, y), new Vector2(x, y2), switchLineBrush, 1.5f); }
+                        string label = callsDominant ? "Switch to CALLS" : "Switch to PUTS";
+                        float labelY = panelBottom - SwitchFontSize - 15;
+                        var rect = new RectangleF(x - 60, labelY, 120, SwitchFontSize + 6);
+                        RenderTarget.FillRectangle(rect, panelBackgroundBrush);
+                        RenderTarget.DrawText(label, switchTextFormat, rect, callsDominant ? callTextBrush : putTextBrush);
+                    }
+                    prevCallsDominant = callsDominant; hadPrev = true;
+                }
+            }
+            catch (Exception ex) { Print("RT OptionsSentiment Switch render error: " + ex.Message); }
+        }
+
+        private void DrawPercentageLabel(ChartControl chartControl, ChartScale chartScale)
+        {
+            try
+            {
+                double callVal, putVal; GetCallPutValues(latestData, out callVal, out putVal);
+                double absCall = Math.Abs(callVal), absPut = Math.Abs(putVal); double total = absCall + absPut; if (total == 0) return;
+                double callPct = absCall / total * 100; double putPct = absPut / total * 100;
+                string dte = DTEMode == SentimentDTELocal.ZeroDTE ? "0DTE" : "1DTE";
+                string filter = ""; if (FilterMode == SentimentFilterLocal.BuyOnly) filter = " | Buy Only"; else if (FilterMode == SentimentFilterLocal.SellOnly) filter = " | Sell Only";
+                string title = "RT Options Sentiment   " + dte + filter;
+                string callStr = string.Format("CALLS {0:F0}%", callPct); string putStr = string.Format("PUTS {0:F0}%", putPct);
+                float x = ChartPanel.X + 10, y = ChartPanel.Y + 5; float fh = PercentFontSize + 4; float w = 320, h = fh * 3 + 10;
+                RenderTarget.FillRectangle(new RectangleF(x, y, w, h), panelBackgroundBrush);
+                RenderTarget.DrawText(title, percentTextFormat, new RectangleF(x + 5, y + 3, w - 10, fh), whiteTextBrush);
+                RenderTarget.DrawText(callStr, percentTextFormat, new RectangleF(x + 5, y + fh + 3, w / 2 - 10, fh), callTextBrush);
+                RenderTarget.DrawText(putStr, percentTextFormat, new RectangleF(x + w / 2, y + fh + 3, w / 2 - 10, fh), putTextBrush);
+                float barY = y + fh * 2 + 5; float barW = w - 10, barH = 6; float callW = (float)(callPct / 100 * barW);
+                RenderTarget.FillRectangle(new RectangleF(x + 5, barY, callW, barH), callTextBrush);
+                RenderTarget.FillRectangle(new RectangleF(x + 5 + callW, barY, barW - callW, barH), putTextBrush);
+            }
+            catch (Exception ex) { Print("RT OptionsSentiment Percent render error: " + ex.Message); }
+        }
+
+        private void DrawInfoLegend(ChartControl chartControl, ChartScale chartScale)
+        {
+            try
+            {
+                float x = ChartPanel.X + ChartPanel.W - 220; float y = ChartPanel.Y + 5; float fh = LegendFontSize + 4; float w = 210, h = fh * 4 + 10;
+                RenderTarget.FillRectangle(new RectangleF(x, y, w, h), legendBackgroundBrush);
+                float cy = y + 3;
+                string connectionStatus = isConnected ? " [SERVER]" : " [CSV]";
+                RenderTarget.DrawText(statusMessage + connectionStatus, legendTextFormat, new RectangleF(x + 5, cy, w - 10, fh), whiteTextBrush); cy += fh;
+                RenderTarget.DrawText("Source: " + DataSource + " (" + (DTEMode == SentimentDTELocal.ZeroDTE ? "0DTE" : "1DTE") + ")", legendTextFormat, new RectangleF(x + 5, cy, w - 10, fh), whiteTextBrush); cy += fh;
+                RenderTarget.DrawText("Filter: " + FilterMode, legendTextFormat, new RectangleF(x + 5, cy, w - 10, fh), whiteTextBrush); cy += fh;
+                RenderTarget.DrawText(string.Format("Records: {0}", totalRecords), legendTextFormat, new RectangleF(x + 5, cy, w - 10, fh), whiteTextBrush);
+            }
+            catch (Exception ex) { Print("RT OptionsSentiment Legend render error: " + ex.Message); }
+        }
+
+        [NinjaScriptProperty]
+        [Display(Name = "Server URL", Order = 1, GroupName = "Data")]
+        public string ServerUrl { get; set; }
+
+        [NinjaScriptProperty]
+        [Display(Name = "CSV Path", Order = 2, GroupName = "Data")]
+        public string CsvPath { get; set; }
+
+        [NinjaScriptProperty]
+        [Display(Name = "Ticker", Description = "Ticker para filtrar (NQ_NDX, QQQ, ES_SPX, SPY)", Order = 3, GroupName = "Data")]
+        public string Ticker { get; set; }
+
+        [NinjaScriptProperty]
+        [Range(1000, 60000)]
+        [Display(Name = "Poll Interval (ms)", Order = 3, GroupName = "Data")]
+        public int PollIntervalMs { get; set; }
+
+        [NinjaScriptProperty]
+        [Display(Name = "Data Source", Order = 1, GroupName = "Source")]
+        public SentimentDataSourceLocal DataSource { get; set; }
+
+        [NinjaScriptProperty]
+        [Display(Name = "DTE Mode", Order = 2, GroupName = "Source")]
+        public SentimentDTELocal DTEMode { get; set; }
+
+        [NinjaScriptProperty]
+        [Display(Name = "Filter", Order = 3, GroupName = "Source")]
+        public SentimentFilterLocal FilterMode { get; set; }
+
+        [XmlIgnore]
+        [Display(Name = "Call Area Color", Order = 1, GroupName = "Area Chart")]
+        public Brush CallAreaColor { get; set; }
+        [Browsable(false)]
+        public string CallAreaColorSer { get { return Serialize.BrushToString(CallAreaColor); } set { CallAreaColor = Serialize.StringToBrush(value); } }
+
+        [XmlIgnore]
+        [Display(Name = "Put Area Color", Order = 2, GroupName = "Area Chart")]
+        public Brush PutAreaColor { get; set; }
+        [Browsable(false)]
+        public string PutAreaColorSer { get { return Serialize.BrushToString(PutAreaColor); } set { PutAreaColor = Serialize.StringToBrush(value); } }
+
+        [Range(10, 100)]
+        [Display(Name = "Area Opacity (%)", Order = 3, GroupName = "Area Chart")]
+        public int AreaOpacity { get; set; }
+
+        [XmlIgnore]
+        [Display(Name = "Zero Line Color", Order = 4, GroupName = "Area Chart")]
+        public Brush ZeroLineColor { get; set; }
+        [Browsable(false)]
+        public string ZeroLineColorSer { get { return Serialize.BrushToString(ZeroLineColor); } set { ZeroLineColor = Serialize.StringToBrush(value); } }
+
+        [Display(Name = "Show Switch Labels", Order = 1, GroupName = "Switch Detection")]
+        public bool ShowSwitchLabels { get; set; }
+
+        [Range(6, 16)]
+        [Display(Name = "Switch Font Size", Order = 2, GroupName = "Switch Detection")]
+        public int SwitchFontSize { get; set; }
+
+        [XmlIgnore]
+        [Display(Name = "Switch Line Color", Order = 3, GroupName = "Switch Detection")]
+        public Brush SwitchLineColor { get; set; }
+        [Browsable(false)]
+        public string SwitchLineColorSer { get { return Serialize.BrushToString(SwitchLineColor); } set { SwitchLineColor = Serialize.StringToBrush(value); } }
+
+        [Display(Name = "Show Percentage", Order = 1, GroupName = "Percentage")]
+        public bool ShowPercentage { get; set; }
+
+        [Range(8, 20)]
+        [Display(Name = "Percentage Font Size", Order = 2, GroupName = "Percentage")]
+        public int PercentFontSize { get; set; }
+
+        [Display(Name = "Show Legend", Order = 1, GroupName = "Legend")]
+        public bool ShowLegend { get; set; }
+
+        [Range(8, 16)]
+        [Display(Name = "Legend Font Size", Order = 2, GroupName = "Legend")]
+        public int LegendFontSize { get; set; }
+
+        [Display(Name = "Enforce Session Time (9:30-16:00 ET)", Order = 1, GroupName = "Session")]
+        public bool EnforceSessionTime { get; set; }
+    }
+}
+
+#region NinjaScript generated code. Neither change nor remove.
+
+namespace NinjaTrader.NinjaScript.Indicators
+{
+	public partial class Indicator : NinjaTrader.Gui.NinjaScript.IndicatorRenderBase
+	{
+		private RT_OptionsSentiment_Local[] cacheRT_OptionsSentiment_Local;
+		public RT_OptionsSentiment_Local RT_OptionsSentiment_Local(string serverUrl, string csvPath, string ticker, int pollIntervalMs, SentimentDataSourceLocal dataSource, SentimentDTELocal dTEMode, SentimentFilterLocal filterMode)
+		{
+			return RT_OptionsSentiment_Local(Input, serverUrl, csvPath, ticker, pollIntervalMs, dataSource, dTEMode, filterMode);
+		}
+
+		public RT_OptionsSentiment_Local RT_OptionsSentiment_Local(ISeries<double> input, string serverUrl, string csvPath, string ticker, int pollIntervalMs, SentimentDataSourceLocal dataSource, SentimentDTELocal dTEMode, SentimentFilterLocal filterMode)
+		{
+			if (cacheRT_OptionsSentiment_Local != null)
+				for (int idx = 0; idx < cacheRT_OptionsSentiment_Local.Length; idx++)
+					if (cacheRT_OptionsSentiment_Local[idx] != null && cacheRT_OptionsSentiment_Local[idx].ServerUrl == serverUrl && cacheRT_OptionsSentiment_Local[idx].CsvPath == csvPath && cacheRT_OptionsSentiment_Local[idx].Ticker == ticker && cacheRT_OptionsSentiment_Local[idx].PollIntervalMs == pollIntervalMs && cacheRT_OptionsSentiment_Local[idx].DataSource == dataSource && cacheRT_OptionsSentiment_Local[idx].DTEMode == dTEMode && cacheRT_OptionsSentiment_Local[idx].FilterMode == filterMode && cacheRT_OptionsSentiment_Local[idx].EqualsInput(input))
+						return cacheRT_OptionsSentiment_Local[idx];
+			return CacheIndicator<RT_OptionsSentiment_Local>(new RT_OptionsSentiment_Local(){ ServerUrl = serverUrl, CsvPath = csvPath, Ticker = ticker, PollIntervalMs = pollIntervalMs, DataSource = dataSource, DTEMode = dTEMode, FilterMode = filterMode }, input, ref cacheRT_OptionsSentiment_Local);
+		}
+	}
+}
+
+namespace NinjaTrader.NinjaScript.MarketAnalyzerColumns
+{
+	public partial class MarketAnalyzerColumn : MarketAnalyzerColumnBase
+	{
+		public Indicators.RT_OptionsSentiment_Local RT_OptionsSentiment_Local(string serverUrl, string csvPath, string ticker, int pollIntervalMs, SentimentDataSourceLocal dataSource, SentimentDTELocal dTEMode, SentimentFilterLocal filterMode)
+		{
+			return indicator.RT_OptionsSentiment_Local(Input, serverUrl, csvPath, ticker, pollIntervalMs, dataSource, dTEMode, filterMode);
+		}
+
+		public Indicators.RT_OptionsSentiment_Local RT_OptionsSentiment_Local(ISeries<double> input, string serverUrl, string csvPath, string ticker, int pollIntervalMs, SentimentDataSourceLocal dataSource, SentimentDTELocal dTEMode, SentimentFilterLocal filterMode)
+		{
+			return indicator.RT_OptionsSentiment_Local(input, serverUrl, csvPath, ticker, pollIntervalMs, dataSource, dTEMode, filterMode);
+		}
+	}
+}
+
+namespace NinjaTrader.NinjaScript.Strategies
+{
+	public partial class Strategy : NinjaTrader.Gui.NinjaScript.StrategyRenderBase
+	{
+		public Indicators.RT_OptionsSentiment_Local RT_OptionsSentiment_Local(string serverUrl, string csvPath, string ticker, int pollIntervalMs, SentimentDataSourceLocal dataSource, SentimentDTELocal dTEMode, SentimentFilterLocal filterMode)
+		{
+			return indicator.RT_OptionsSentiment_Local(Input, serverUrl, csvPath, ticker, pollIntervalMs, dataSource, dTEMode, filterMode);
+		}
+
+		public Indicators.RT_OptionsSentiment_Local RT_OptionsSentiment_Local(ISeries<double> input, string serverUrl, string csvPath, string ticker, int pollIntervalMs, SentimentDataSourceLocal dataSource, SentimentDTELocal dTEMode, SentimentFilterLocal filterMode)
+		{
+			return indicator.RT_OptionsSentiment_Local(input, serverUrl, csvPath, ticker, pollIntervalMs, dataSource, dTEMode, filterMode);
+		}
+	}
+}
+
+#endregion

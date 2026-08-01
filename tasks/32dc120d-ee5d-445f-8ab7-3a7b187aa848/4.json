@@ -1,0 +1,9 @@
+{
+  "id": "4",
+  "subject": "Coletar amostras simultaneas para calibracao",
+  "description": "Rodar captura dupla com --once 5 vezes e extrair pares API vs nosso para calcular fatores de calibracao",
+  "activeForm": "Coletando amostras para calibracao",
+  "status": "completed",
+  "blocks": [],
+  "blockedBy": []
+}

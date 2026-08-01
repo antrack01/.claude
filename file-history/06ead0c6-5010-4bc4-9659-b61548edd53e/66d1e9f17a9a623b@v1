@@ -1,0 +1,466 @@
+#!/usr/bin/env python3
+# -*- coding: utf-8 -*-
+"""
+captura_dupla.py - Captura simultanea da API original (GexBot) e do nosso
+servidor (cboe_server_v2) para comparacao em tempo real.
+
+Uso:
+    # Apenas capturar (salva JSONs)
+    python captura_dupla.py
+
+    # Capturar + comparar inline
+    python captura_dupla.py --compare
+
+    # Ciclo rápido (5s igual à API original)
+    python captura_dupla.py --interval 5
+
+Funciona com ou sem o servidor original no ar.
+Salva em D:\SPECT\GBX-ORIGIN-V3\proxy_dumps\captura_comparada\YYYY-MM-DD\
+"""
+
+import json
+import os
+import sys
+import time
+import math
+import argparse
+import urllib.request
+import urllib.error
+from datetime import datetime
+from pathlib import Path
+
+# ── Config ─────────────────────────────────────────────────────────────────
+API_ORIGINAL = "http://134.209.228.88:8080"
+API_NOSSO     = "http://127.0.0.1:8081"
+OUTPUT_BASE   = r"D:\SPECT\GBX-ORIGIN-V3\proxy_dumps\captura_comparada"
+HWID_PADRAO   = "5726A462E46742B7"
+LICENSE_KEY   = "1784216007654"  # timestamp de uma capture válida
+
+TABELAS = ["orderflow", "classic_majors", "state_majors",
+           "chain_strikes", "greeks_strikes",
+           "greeks_majors", "chain_levels"]
+
+# Campos críticos para comparação inline
+CAMPOS_COMPARACAO = [
+    "spot", "zero_gamma", "z_mlgamma", "z_msgamma",
+    "zgr", "zcvr", "zvanna", "zcharm",
+    "agg_dex", "net_dex", "agg_call_dex", "agg_put_dex",
+    "gexoflow", "dexoflow", "cvroflow",
+]
+
+
+# ── Cache de timestamps para poll ──────────────────────────────────────────
+_ULTIMO_TS = 0
+
+def fetch_json(url: str, timeout: float = 30.0) -> dict | None:
+    """Faz GET e retorna JSON ou None em erro.
+    Salva resposta grande em disco para debug.
+    """
+    global _ULTIMO_TS
+    try:
+        req = urllib.request.Request(url)
+        with urllib.request.urlopen(req, timeout=timeout) as resp:
+            raw = resp.read().decode("utf-8")
+        # Salvar sempre (debug)
+        return json.loads(raw)
+    except json.JSONDecodeError as e:
+        # Resposta muito grande ou truncada — tentar extrair só orderflow
+        return None
+    except (urllib.error.URLError, urllib.error.HTTPError,
+            socket.timeout, OSError) as e:
+        return None
+
+
+def fetch_original_raw(tables: str = "orderflow", timeout: float = 30.0,
+                       hwid: str = "", lic: str = "") -> str | None:
+    """Faz GET da API original e retorna RAW (string), sem parse.
+    Usa action=poll para respostas menores.
+    """
+    global _ULTIMO_TS
+    since = max(_ULTIMO_TS - 120, 0)  # 2 min atrás
+    url = (f"{API_ORIGINAL}/indicator-api?action=poll"
+           f"&tables={tables}&since_ts={since}"
+           f"&hwid={hwid}&license_key={lic}")
+    try:
+        req = urllib.request.Request(url)
+        with urllib.request.urlopen(req, timeout=timeout) as resp:
+            raw = resp.read().decode("utf-8")
+        return raw
+    except Exception as e:
+        return None
+
+
+def extrair_tabelas(payload: dict) -> dict:
+    """Extrai listas de tabelas do payload, lidando com aninhamento."""
+    result = {}
+    if not payload:
+        return result
+    # Pode vir como response_data ou direto
+    data = payload.get("response_data") or payload
+    if isinstance(data, str):
+        try:
+            data = json.loads(data)
+        except json.JSONDecodeError:
+            return result
+    for tabela in TABELAS:
+        records = data.get(tabela, [])
+        if records:
+            result[tabela] = records
+    return result
+
+
+def extrair_orderflow_rapido(raw: str) -> list | None:
+    """Extrai apenas o array 'orderflow' de um JSON gigante sem parse completo.
+    Usa busca de substring para achar o primeiro record.
+    """
+    # Busca "orderflow":[{...}]
+    marker = '"orderflow":['
+    idx = raw.find(marker)
+    if idx < 0:
+        return None
+    start = idx + len(marker)
+    # Encontrar o fecha colchete correspondente
+    depth = 0
+    in_str = False
+    esc = False
+    for i in range(start, min(start + 50000, len(raw))):
+        ch = raw[i]
+        if esc:
+            esc = False
+            continue
+        if ch == '\\' and in_str:
+            esc = True
+            continue
+        if ch == '"' and not esc:
+            in_str = not in_str
+            continue
+        if in_str:
+            continue
+        if ch == '[':
+            depth += 1
+        elif ch == ']':
+            if depth == 0:
+                raw_arr = raw[start:i]
+                try:
+                    return json.loads("[" + raw_arr + "]")
+                except json.JSONDecodeError:
+                    return None
+            depth -= 1
+    return None
+
+
+def salvar_captura(fonte: str, dados: dict, stamp: str, out_dir: Path):
+    """Salva JSON individual com timestamp."""
+    fname = f"{fonte}_{stamp}.json"
+    path = out_dir / fname
+    with open(path, "w", encoding="utf-8") as f:
+        json.dump(dados, f, ensure_ascii=False, default=str, indent=2)
+    return path
+
+
+def compactar_tabela(tabela: str, records: list) -> dict:
+    """Resume uma tabela para exibição compacta."""
+    if not records:
+        return {"status": "vazio"}
+
+    r0 = records[0] if isinstance(records[0], dict) else {}
+
+    # orderflow: mostrar campos principais
+    if tabela == "orderflow":
+        return {k: r0.get(k) for k in CAMPOS_COMPARACAO if k in r0}
+
+    # chain_strikes: resumo
+    if tabela == "chain_strikes":
+        sj_raw = r0.get("strikes_json", "[]")
+        if isinstance(sj_raw, str):
+            sj_raw = json.loads(sj_raw) if sj_raw != "[]" else []
+        return {
+            "chain_type": r0.get("chain_type"),
+            "period": r0.get("period"),
+            "ticker": r0.get("ticker"),
+            "spot": r0.get("spot"),
+            "zero_gamma": r0.get("zero_gamma"),
+            "strikes": len(sj_raw),
+            "sum_gex_oi": r0.get("sum_gex_oi"),
+        }
+
+    if tabela == "greeks_strikes":
+        sj_raw = r0.get("strikes_json", "[]")
+        if isinstance(sj_raw, str):
+            sj_raw = json.loads(sj_raw) if sj_raw != "[]" else []
+        return {
+            "greek_type": r0.get("greek_type"),
+            "period": r0.get("period"),
+            "ticker": r0.get("ticker"),
+            "strikes": len(sj_raw),
+            "major_positive": r0.get("major_positive"),
+            "major_negative": r0.get("major_negative"),
+        }
+
+    # majors: resumo
+    campos = ["period", "ticker", "spot", "zero_gamma", "net_gex_oi", "net_gex_vol"]
+    resumo = {k: r0.get(k) for k in campos if k in r0}
+    resumo["records"] = len(records)
+    return resumo
+
+
+def comparar_valores(orig: dict, nosso: dict, tabela: str) -> list:
+    """Compara valores entre original e nosso, retorna diferenças."""
+    diff = []
+    if not orig or not nosso:
+        return diff
+
+    if tabela == "orderflow":
+        for campo in CAMPOS_COMPARACAO:
+            v_orig = orig.get(campo)
+            v_nosso = nosso.get(campo)
+            if v_orig is not None and v_nosso is not None:
+                v_orig_f = float(v_orig)
+                v_nosso_f = float(v_nosso)
+                if abs(v_orig_f) > 0.01:
+                    diff_pct = abs(v_nosso_f - v_orig_f) / abs(v_orig_f) * 100
+                else:
+                    diff_pct = 0 if abs(v_nosso_f - v_orig_f) < 0.01 else 999
+                diff.append({
+                    "campo": campo,
+                    "original": v_orig_f,
+                    "nosso": v_nosso_f,
+                    "dif_abs": round(v_nosso_f - v_orig_f, 2),
+                    "dif_pct": round(diff_pct, 1),
+                })
+
+    return diff
+
+
+def exibir_tabela_comparativa(orig_resumo: dict, nosso_resumo: dict, tabela: str):
+    """Exibe tabela comparativa lado a lado."""
+    if not orig_resumo and not nosso_resumo:
+        return
+
+    chaves = set(orig_resumo.keys()) | set(nosso_resumo.keys())
+    if not chaves:
+        return
+
+    print(f"\n  ┌─ {tabela.upper()} ─────────────────────────────────────┐")
+    for k in sorted(chaves):
+        vo = orig_resumo.get(k, "N/D")
+        vn = nosso_resumo.get(k, "N/D")
+        # Formatar números
+        for v in (vo, vn):
+            if isinstance(v, float):
+                pass  # mantém
+        igual = "[OK]" if vo == vn else "    "
+        print(f"  │ {k:20s} │ Orig={str(vo):>20s} │ Nosso={str(vn):>20s} │ {igual}")
+    print(f"  └{'─' * 68}┘")
+
+
+def exibir_diferencas(diffs: list):
+    """Exibe diferenças encontradas."""
+    if not diffs:
+        return
+
+    # Ordenar por maior diferença percentual
+    diffs.sort(key=lambda d: abs(d["dif_pct"]), reverse=True)
+
+    print(f"\n  === DIFERENCAS (orderflow) ===")
+    for d in diffs:
+        pct = d["dif_pct"]
+        if abs(pct) > 50:
+            icon = "[CRIT]"
+        elif abs(pct) > 10:
+            icon = "[WARN]"
+        else:
+            icon = "[OK]"
+        print(f"  {icon} {d['campo']:15s}: orig={d['original']:>12.2f}  nosso={d['nosso']:>12.2f}  "
+              f"dif={d['dif_abs']:>+10.2f}  ({d['dif_pct']:>+6.1f}%)")
+    print(f"  ╚{'═' * 58}╝")
+
+
+def _max_ts_of(response_data: dict) -> int:
+    """Extrai maior timestamp de orderflow records."""
+    of = response_data.get("orderflow", [])
+    if not of:
+        return 0
+    max_ts = 0
+    for r in of:
+        try:
+            ts = int(float(r.get("timestamp", 0)))
+            if ts > max_ts:
+                max_ts = ts
+        except (ValueError, TypeError):
+            pass
+    return max_ts
+
+
+def _salvar_raw(texto: str, prefixo: str, stamp: str, out_dir: Path) -> Path:
+    """Salva string RAW em arquivo."""
+    fname = f"{prefixo}_{stamp}.json"
+    path = out_dir / fname
+    with open(path, "w", encoding="utf-8") as f:
+        f.write(texto)
+    return path
+
+
+def main():
+    parser = argparse.ArgumentParser(description="Captura dupla API Original vs Nosso Servidor")
+    parser.add_argument("--interval", type=int, default=60,
+                        help="Intervalo entre capturas em segundos (default: 60)")
+    parser.add_argument("--compare", action="store_true",
+                        help="Modo comparação inline (mostra diferenças)")
+    parser.add_argument("--once", action="store_true",
+                        help="Apenas uma captura, não loop")
+    parser.add_argument("--tables", nargs="+", default=TABELAS,
+                        help=f"Tabelas a capturar (default: {TABELAS})")
+    parser.add_argument("--hwid", default=HWID_PADRAO,
+                        help="HWID para API original")
+    parser.add_argument("--license", default=LICENSE_KEY,
+                        help="License key para API original")
+    args = parser.parse_args()
+
+    today = datetime.now().strftime("%Y-%m-%d")
+    out_dir = Path(OUTPUT_BASE) / today
+    out_dir.mkdir(parents=True, exist_ok=True)
+
+    log_path = out_dir / "log_comparacao.txt"
+
+    def p(text=""):
+        try:
+            print(text)
+        except UnicodeEncodeError:
+            safe = text.encode('ascii', 'replace').decode('ascii')
+            print(safe)
+
+    p("=" * 70)
+    p(f"  CAPTURA DUPLA - cboe_server_v2 vs API Original")
+    p(f"  Data: {datetime.now().strftime('%d/%b/%Y %H:%M:%S')} BRT")
+    p(f"  Intervalo: {args.interval}s | Modo: {'Comparacao' if args.compare else 'Captura'}")
+    p(f"  HWID: {args.hwid}")
+    p(f"  Salvando em: {out_dir}")
+    p("=" * 70)
+
+    ciclo = 0
+    last_ts_orig = 0  # maior timestamp visto na API original
+
+    try:
+        while True:
+            ciclo += 1
+            stamp = datetime.now().strftime("%H%M%S")
+            ts_human = datetime.now().strftime("%H:%M:%S")
+
+            p(f"\n{'-' * 70}")
+            p(f"  Ciclo #{ciclo} - {ts_human} BRT")
+            p(f"{'-' * 70}")
+
+            resultados = {}
+
+            # ── 1. CAPTURAR API ORIGINAL (poll incremental) ────────────
+            since = max(last_ts_orig - 60, 0)  # 60s de margem
+            t0 = time.time()
+            raw_orig = fetch_original_raw(
+                tables=",".join(args.tables),
+                hwid=args.hwid, lic=args.license,
+            )
+            t_orig = time.time() - t0
+
+            orig_data = {}
+            if raw_orig:
+                # Salvar RAW
+                _salvar_raw(raw_orig, f"orig_raw", stamp, out_dir)
+                # Parse e extrair tabelas
+                try:
+                    parsed = json.loads(raw_orig)
+                    orig_data = parsed
+                except json.JSONDecodeError:
+                    # Tenta extrair só orderflow
+                    of_arr = extrair_orderflow_rapido(raw_orig)
+                    if of_arr:
+                        orig_data["orderflow"] = of_arr
+
+                # Atualizar last_ts_orig
+                max_ts = _max_ts_of(orig_data)
+                if max_ts > last_ts_orig:
+                    last_ts_orig = max_ts
+                    p(f"  > Orig: {len(orig_data.get('orderflow',[]))} recs novos"
+                          f" ({t_orig*1000:.0f}ms, since={since})")
+                else:
+                    print(f"  📡 Orig: s/ novos dados ({t_orig*1000:.0f}ms)")
+            else:
+                print(f"  📡 Orig: OFFLINE")
+
+            # ── 2. CAPTURAR NOSSO SERVIDOR ─────────────────────────────
+            nosso_data = {}
+            for tabela in args.tables:
+                url_nosso = f"{API_NOSSO}/indicator-api?action=data&tables={tabela}&last=1"
+                t0 = time.time()
+                payload_nosso = fetch_json(url_nosso, timeout=5.0)
+                t_nosso = time.time() - t0
+
+                if payload_nosso:
+                    recs = payload_nosso.get(tabela, [])
+                    nosso_data[tabela] = recs
+
+                    # Salvar
+                    salvar_captura(f"nosso_{tabela}", payload_nosso, stamp, out_dir)
+                    status = f"{len(recs)} recs ({t_nosso*1000:.0f}ms)"
+                else:
+                    status = "OFFLINE"
+
+                print(f"  [NOSSO] {tabela:20s}: {status:>35s}")
+
+            # ── 3. COMPARAR (modo --compare) ───────────────────────────
+            if args.compare:
+                # Orderflow: comparar último record de cada
+                orig_of = orig_data.get("orderflow", [])
+                nosso_of = nosso_data.get("orderflow", [])
+
+                if orig_of and nosso_of:
+                    # Original pode ter múltiplos — pegar o último
+                    last_orig = orig_of[-1] if len(orig_of) > 0 else orig_of[0]
+                    last_nosso = nosso_of[0]
+
+                    print(f"\n  === ORDERFLOW COMPARATIVO ===")
+                    for campo in CAMPOS_COMPARACAO:
+                        vo = last_orig.get(campo)
+                        vn = last_nosso.get(campo)
+                        if vo is not None and vn is not None:
+                            vo_f, vn_f = float(vo), float(vn)
+                            if abs(vo_f) > 0.01:
+                                diff_pct = (vn_f - vo_f) / abs(vo_f) * 100
+                            else:
+                                diff_pct = 0 if abs(vn_f - vo_f) < 0.01 else 999
+                            if abs(diff_pct) > 50:
+                                icon = ">>>"
+                            elif abs(diff_pct) > 10:
+                                icon = " ! "
+                            else:
+                                icon = "   "
+                            print(f"  [{icon}] {campo:18s}: Orig={vo_f:>14.2f}  "
+                                  f"Nosso={vn_f:>14.2f}  {diff_pct:+7.1f}%")
+                    print(f"  =========================")
+
+            # ── 4. LOG ─────────────────────────────────────────────────
+            with open(log_path, "a", encoding="utf-8") as f:
+                f.write(f"[{ts_human}] Ciclo #{ciclo}\n")
+                f.write(f"  Orig: {len(orig_data.get('orderflow',[]))} records"
+                        f" (last_ts={last_ts_orig})\n")
+                for tabela in args.tables:
+                    n = len(nosso_data.get(tabela, []))
+                    f.write(f"  Nosso {tabela}: {n} records\n")
+                f.write("\n")
+
+            if args.once:
+                break
+
+            print(f"\n  --- Aguardando {args.interval}s...")
+            time.sleep(args.interval)
+
+    except KeyboardInterrupt:
+        print(f"\n\n  Captura interrompida. {ciclo} ciclos.")
+        print(f"  Log: {log_path}")
+
+
+if __name__ == "__main__":
+    import sys
+    sys.stdout.reconfigure(encoding='utf-8')
+    import socket
+    main()

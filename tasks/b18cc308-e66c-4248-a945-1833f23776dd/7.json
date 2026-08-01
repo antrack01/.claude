@@ -1,0 +1,9 @@
+{
+  "id": "7",
+  "subject": "Fase 2: Reescrever núcleo de cálculos do cboe_server",
+  "description": "Manter infraestrutura (fetch/prepare/HTTP/write) e reescrever cálculos (gex_levels, FlowCalculator, second_order_greeks, chain_strikes, greeks_strikes, classic_majors, state_majors)",
+  "activeForm": "Reescrevendo núcleo de cálculos",
+  "status": "in_progress",
+  "blocks": [],
+  "blockedBy": []
+}

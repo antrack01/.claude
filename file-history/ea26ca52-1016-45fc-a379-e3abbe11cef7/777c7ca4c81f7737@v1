@@ -1,0 +1,4 @@
+@echo off
+title Servidor RTI-Local cboe_server_v2
+python cboe_server_v2.py
+pause

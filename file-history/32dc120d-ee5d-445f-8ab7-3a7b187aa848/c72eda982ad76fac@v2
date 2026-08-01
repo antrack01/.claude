@@ -1,0 +1,98 @@
+---
+name: cboe-server-v2
+description: Projeto cboe_server_v2 — substituto local API GexBot
+status: em desenvolvimento
+ultima-atualizacao: 2026-07-21
+---
+
+# Projeto: cboe_server_v2
+
+## Descrição
+Servidor HTTP local que replica o contrato da API GexBot (gexbot.com)
+usando OpenBB CBOE como fonte de dados de opções. Serve dados para
+indicadores NinjaTrader (RT_GammaLevels, RT_OptionsSentiment).
+
+## Diretório
+`D:\SPECT\RTI-Local\novo-servidor\cboe_server_v2.py`
+
+## ⚠️ Status Atual (21/Jul/2026 17:00 BRT)
+O arquivo `cboe_server_v2.py` foi corrompido (638MB) durante tentativa de
+reversão de código e precisou ser deletado. Uma versão parcial (811 linhas)
+foi reconstruída via workflow, mas as seções seguintes (FlowCalculator,
+write_csv, fetch_and_write, HTTP server) ainda precisam ser adicionadas.
+Work in progress para 22/Jul.
+
+## Correções Implementadas (válidas, precisam estar na versão final)
+
+### 1. zero_gamma: OI-based → Volume-based ✅
+- **Problema**: zero_gamma calculado com GEX por OI produzia 697.71 para QQQ
+  (spot ~709), que o indicador mostrava "muito fora"
+- **Correção**: `calc_structural_levels` agora usa `call_gex_v`/`put_gex_v`
+  (gamma × volume × spot × 0.01) em vez de `call_gex`/`put_gex` (gamma × OI)
+- **Resultado**: zero_gamma = 709.09 (spot = 708.81) — colado no spot ✅
+
+### 2. greeks_strikes: valores → strikes ✅
+- **Problema**: `build_greeks_strikes` retornava o VALOR do grego (0.58) em vez
+  do STRIKE (710) nos campos `major_positive`/`major_negative`
+- **Correção**: Agora rastreia o strike onde o valor é máximo/mínimo, não o
+  valor em si. Usa `major_positive_strike`, `major_negative_strike` etc.
+- **Resultado**: `maj_pos=710.0`, `maj_neg=695.0` — strikes reais ✅
+
+### 3. NQ: NDX real → QQQ scaling (decidido mas não aplicado) 🔄
+- **Problema**: chain NDX real produzia strikes diferentes da API NQ
+- **Decisão**: Voltar ao QQQ scaling (41.3562) porque:
+  - QQQ tem MAIS volume → níveis mais estáveis
+  - Indicadores somam QQQ + NQ → precisam mesma escala
+  - O IMPORTANTE é o nível no lugar certo, não a granularidade
+  - Nossa chain NDX não é a mesma que a API usa para NQ_NDX
+
+### 4. Calibração empírica removida ❌
+- CALIB_NQ removido — valores DEX/greeks não importam pros indicadores
+- Apenas STRIKES importam (zero_gamma, z_mlgamma, z_msgamma)
+
+## Arquivo Corrompido — Pendências
+- [ ] Restaurar seções faltantes: FlowCalculator, calc_second_order_greeks,
+      build_chain_strikes, build_greeks_strikes (com fix de strikes),
+      scale_levels_to_nq, get_nq_ratio, write_csv, update_dataset,
+      validate_output, fetch_and_write (com QQQ scaling), HTTP handler, main()
+- [ ] Garantir que o fetch_and_write use QQQ scaling para NQ (NÃO NDX real)
+- [ ] Garantir zero_gamma volume-based em calc_structural_levels
+- [ ] Garantir greeks_strikes com strikes em build_greeks_strikes
+- [ ] Remover qualquer referência a NDX ou calibração
+
+## Fórmulas Validadas
+```
+GEX = gamma_BS × OI × S × 0.01     ✅ (gamma_BS = φ(d₁)/(S×σ×√T))
+VEX = φ(d₁) × d₂                    ✅ (IV collapse)
+CEX = -γ × d₂ / (2√T)               ✅ (charm)
+DEX (agg) = Σ(delta × OI)           ✅
+DEX (net) = Σ(delta × volume × 100) ✅ (volume-based)
+```
+
+## NQ Scaling
+```
+ratio = 41.3562 (RATIO_NDX_QQQ_FALLBACK)
+PRICE × ratio      (zero_gamma, z_mlgamma, etc.)
+DEX × 0.2 × ratio  (net_dex, agg_dex, etc.)
+GEX × ratio        (net_gex_vol, etc.)
+```
+
+## Endpoints
+| Endpoint | Status | Descrição |
+|----------|--------|-----------|
+| `action=validate` | 🔄 Reconstruir | Health check |
+| `action=data&tables=orderflow` | 🔄 Reconstruir | 52 campos |
+| `action=data&tables=classic_majors` | 🔄 Reconstruir | GEX majors |
+| `action=data&tables=state_majors` | 🔄 Reconstruir | State majors |
+| `action=data&tables=chain_strikes` | 🔄 Reconstruir | Per-strike GEX |
+| `action=data&tables=greeks_strikes` | 🔄 Reconstruir | Per-strike greeks |
+| `action=data&tables=greeks_majors` | 🔄 Reconstruir | Aggregated greeks |
+| `action=data&tables=chain_levels` | 🔄 Reconstruir | Top 5 strikes |
+| `action=poll` | 🔄 Reconstruir | Poll incremental |
+| `action=reload` | 🔄 Reconstruir | Força recarga |
+
+## Sessões Relacionadas
+- [[sessao-21jul2026]] — Manhã: fórmulas, dexoflow, dealer store
+- [[sessao-21jul2026-parte2]] — Tarde: NDX real, calibração, corrupção
+- [[sessao-21jul2026-resume]] — Ponto de retomada
+- [[cboe-server-procotolos]] — Protocolos técnicos

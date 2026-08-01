@@ -1,0 +1,5 @@
+@echo off
+title Servidor RTI-Local cboe_server_v2
+cd /d "D:\SPECT\RTI-Local\novo-servidor"
+python cboe_server_v2.py
+pause

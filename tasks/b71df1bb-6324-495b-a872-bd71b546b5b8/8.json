@@ -1,0 +1,9 @@
+{
+  "id": "8",
+  "subject": "Atualizar caminhos nos scripts referenciados",
+  "description": "Após mapa completo, editar os .py que apontam para locais antigos, substituindo por novos caminhos sob capturas-api. Confirmar com usuário antes de tocar em cada arquivo.",
+  "activeForm": "Atualizando caminhos nos scripts",
+  "status": "pending",
+  "blocks": [],
+  "blockedBy": []
+}

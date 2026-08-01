@@ -1,0 +1,17 @@
+RT Ladder DEBUG: drawing 177 strikes for source=Gamma, spot=28755.41, ts=1784574729
+RT Ladder DEBUG: using fallback record ts=1784574729 for source=ClassicVolume
+RT Ladder DEBUG: drawing 530 strikes for source=ClassicVolume, spot=28755.41, ts=1784574729
+RT Ladder DEBUG: using fallback record ts=1784574729 for source=Gamma
+RT Ladder DEBUG: drawing 177 strikes for source=Gamma, spot=28755.41, ts=1784574729
+RT Ladder DEBUG: using fallback record ts=1784574729 for source=ClassicVolume
+RT Ladder DEBUG: drawing 530 strikes for source=ClassicVolume, spot=28755.41, ts=1784574729
+RT Ladder DEBUG: using fallback record ts=1784574729 for source=Gamma
+RT Ladder DEBUG: drawing 177 strikes for source=Gamma, spot=28755.41, ts=1784574729
+RT Ladder DEBUG: using fallback record ts=1784574729 for source=ClassicVolume
+RT Ladder DEBUG: drawing 530 strikes for source=ClassicVolume, spot=28755.41, ts=1784574729
+RT Ladder DEBUG: using fallback record ts=1784574729 for source=Gamma
+RT Ladder DEBUG: drawing 177 strikes for source=Gamma, spot=28755.41, ts=1784574729
+RT Ladder DEBUG: using fallback record ts=1784574729 for source=ClassicVolume
+RT Ladder DEBUG: drawing 530 strikes for source=ClassicVolume, spot=28755.41, ts=1784574729
+RT Ladder DEBUG: using fallback record ts=1784574729 for source=Gamma
+RT Ladder DEBUG: drawing 177 strikes for source=Gamma, spot=28755.41, ts=1784574729

@@ -1,0 +1,3327 @@
+"""
+cboe_server_v3.py — Novo Servidor RTI-Local (reescrito)
+Workstation: SPECT | Data: 24/Jul/2026 | Versão: 3.0
+
+Replica localmente o contrato da API GexBot (gexbot-openapi v2.2.0)
+usando OpenBB CBOE como fonte de dados.
+
+REGRAS ABSOLUTAS:
+    - NQ_NDX usa EXCLUSIVAMENTE a chain QQQ como proxy (nunca NDX CBOE)
+    - SCALE_GEX = spot_qqq² × 0.01 (nunca spot_ndx_cboe)
+    - Núcleo de cálculos SEM CONTRACT_MULT (escala sint32 da API real)
+    - net_dex ≠ agg_dex (separados, conforme API real)
+"""
+
+import argparse
+import csv as csv_module
+import json
+import logging
+import math
+import os
+import sys
+import threading
+import time
+from datetime import datetime, date, timezone
+from http.server import BaseHTTPRequestHandler, HTTPServer
+from urllib.parse import parse_qs, urlparse
+
+import numpy as np
+import pandas as pd
+
+# ---------------------------------------------------------------------------
+# NOTA: Integracao Barchart removida em 24/Jul/2026.
+# Motivo: GexBot deriva NQ de NDX/QQQ (nao usa chain real CME).
+# Codigo arquivado em: barchart_integration_archive.py
+# ---------------------------------------------------------------------------
+
+# ---------------------------------------------------------------------------
+# Logging
+# ---------------------------------------------------------------------------
+logging.basicConfig(
+    level=logging.INFO,
+    format="%(asctime)s [%(levelname)s] %(message)s",
+    datefmt="%Y-%m-%d %H:%M:%S",
+)
+log = logging.getLogger("cboe_server_v3")
+
+# ===========================================================================
+# CONSTANTES GLOBAIS (SPEC.md §8 — adaptadas para escala sint32)
+# ===========================================================================
+
+# --- Multiplicadores (NÃO usar em cálculos internos - manter=1.0 para escala sint32)
+# CONTRACT_MULT e NET_GEX_MULT são SUSPEITOS de causar superestimativa.
+# Mantidos como 1.0 até validação contra API real confirmar necessidade.
+CONTRACT_MULT: float = 1.0       # NÃO usar em cálculos de gex/dex internos
+NET_GEX_MULT: float = 1.0         # NÃO usar em flows — validar contra API primeiro
+PERCENTIL_LIQ: float = 0.20       # Percentil de corte VOL+OI em structural_levels
+PUTS_NEGATIVE_SIGN: bool = True   # Put GEX negativo — NUNCA alterar sem revisão
+MAX_CSV_ROWS: int = 25000
+DEFAULT_REFRESH: int = 60
+RATIO_NDX_QQQ_FALLBACK: float = 41.155  # Ratio fixo QQQ→NQ — atualizar cada manhã
+# Controle de congelamento diário do ratio QQQ→NQ.
+# Replica o padrão real dos indicadores NT8 (ver get_nq_spot):
+# o ratio é fixado na primeira leitura válida de cada dia de pregão
+# e não muda até o dia seguinte.
+_ratio_daily_date: str | None = None
+_ratio_daily_value: float | None = None
+USE_QQQ_PROXY: bool = True
+
+# --- Escala sint32 (API real usa formato compacto — fatores empíricos)
+# A API GexBot retorna valores em escala sint32 (inteiros compactos).
+# Nossos cálculos BS produzem valores em escala de dólar (~4-113× maior).
+# Estes fatores normalizam para a escala da API.
+# Valores determinados empiricamente via 697 capturas pareadas (23/Jul).
+# REF: api-gexbot-referencia, sint32-discovery (20/Jun)
+SINT32_GEX_SCALE_QQQ: float = 9.0   # net_gex_vol QQQ: 9× maior que API → /9
+SINT32_DEX_SCALE_QQQ: float = 113.0 # agg_dex QQQ: 113× maior que API → /113
+
+CSV_DIR: str = r"D:\SPECT\RTI-Local"
+DEFAULT_PORT: int = 8081
+
+SUPPORTED_TICKERS = ("QQQ", "NQ_NDX")
+
+# ===========================================================================
+# CSV HEADER (contrato de saída — SPEC.md §3)
+# ===========================================================================
+
+CSV_HEADER = [
+    "id", "timestamp", "datetime", "date", "ticker", "spot",
+    "z_mlgamma", "z_msgamma",
+    "o_mlgamma", "o_msgamma",
+    "zero_mcall", "zero_mput",
+    "one_mcall", "one_mput",
+    "zcvr", "ocvr",
+    "zgr", "ogr",
+    "zvanna", "ovanna", "zcharm", "ocharm",
+    "agg_dex", "one_agg_dex",
+    "agg_call_dex", "one_agg_call_dex",
+    "agg_put_dex", "one_agg_put_dex",
+    "net_dex", "one_net_dex",
+    "net_call_dex", "one_net_call_dex",
+    "net_put_dex", "one_net_put_dex",
+    "dexoflow", "one_dexoflow",
+    "gexoflow", "one_gexoflow",
+    "cvroflow", "one_cvroflow",
+    "min_dte", "sec_min_dte",
+    "zero_gamma",
+    "mpos_vol", "mpos_oi", "mneg_vol", "mneg_oi",
+    "net_gex_vol",
+    "state_zero_gamma", "state_mpos_vol", "state_mneg_vol", "state_net_gex_vol",
+]
+
+# ===========================================================================
+# GLOBAL STATE
+# ===========================================================================
+
+data_lock = threading.Lock()
+
+dataset: dict = {
+    "orderflow": [],        # list[dict] — records contínuos
+    "classic_majors": [],   # list[dict] — period="zero" e period="full"
+    "state_majors": [],     # list[dict] — period="zero" e period="full"
+    "chain_strikes": [],    # list[dict] — chain_type + strikes_json
+    "greeks_strikes": [],   # list[dict] — greek_type + strikes_json
+    "greeks_majors": [],    # list[dict] — major_*/period agregado
+    "chain_levels": [],     # list[dict] — top5 positivo/negativo
+}
+
+# Cache do spot NQ para persistir entre ciclos (fallback quando yfinance falha)
+_nq_spot_cache: float | None = None
+_nq_spot_cache_ts: float = 0.0  # time.time() da última atualização
+
+_server_start_time: float = time.time()
+last_timestamp: int = 0
+_written_ts_cache: set = set()
+
+# ===========================================================================
+# FUNÇÕES MATEMÁTICAS AUXILIARES
+# ===========================================================================
+
+
+def _norm_pdf(x: float) -> float:
+    """Densidade da normal padrão N'(x)."""
+    return math.exp(-0.5 * x * x) / math.sqrt(2.0 * math.pi)
+
+
+def _zero_cross_x(xs: np.ndarray, ys: np.ndarray) -> tuple[float, bool]:
+    """Interpolação linear do zero crossing de uma curva (xs, ys).
+
+    Retorna (x, crossed):
+        x: o x onde ys muda de sinal, ou o x com |ys| mínimo se não há cruzamento.
+        crossed: True se um cruzamento de sinal real foi encontrado.
+    """
+    xs = np.asarray(xs, float)
+    ys = np.asarray(ys, float)
+    for i in range(1, len(ys)):
+        if np.sign(ys[i - 1]) * np.sign(ys[i]) < 0:
+            denom = ys[i] - ys[i - 1]
+            if abs(denom) > 1e-9:
+                x_cross = xs[i - 1] - ys[i - 1] * (xs[i] - xs[i - 1]) / denom
+            else:
+                x_cross = (xs[i] + xs[i - 1]) / 2.0
+            return float(x_cross), True
+    # Sem zero crossing: retornar ponto com |ys| mínimo
+    idx_min = int(np.argmin(np.abs(ys)))
+    return float(xs[idx_min]), False
+
+
+# ===========================================================================
+# CAMADA 1 — FETCH (reaproveitado do servidor anterior)
+# ===========================================================================
+
+
+def fetch_cboe_chain(symbol: str) -> tuple[pd.DataFrame, float]:
+    """Busca a chain de opções no OpenBB CBOE.
+
+    Args:
+        symbol: Ticker da chain a buscar (sempre "QQQ" neste servidor).
+
+    Returns:
+        (df_raw, spot): DataFrame bruto e preço spot do underlying.
+
+    Raises:
+        ValueError: Se nenhum dado for retornado.
+    """
+    from openbb import obb  # import local — evita erro de import sem OpenBB
+
+    log.info("Buscando chain CBOE para %s...", symbol)
+    result = obb.derivatives.options.chains(symbol=symbol, provider="cboe")
+    df_raw = result.to_df()
+
+    if df_raw.empty:
+        raise ValueError(f"Nenhum dado CBOE retornado para {symbol}")
+
+    spot_col = "underlying_price"
+    if spot_col not in df_raw.columns:
+        raise ValueError(f"Coluna '{spot_col}' ausente no retorno CBOE para {symbol}")
+
+    spot = float(df_raw[spot_col].dropna().iloc[0])
+    log.info("Chain %s OK: %d linhas, spot=%.2f", symbol, len(df_raw), spot)
+    return df_raw, spot
+
+
+
+
+# ===========================================================================
+# CAMADA 2 — PREPARAÇÃO (reaproveitado do servidor anterior)
+# ===========================================================================
+
+
+def prepare_chain(df_raw: pd.DataFrame, spot: float) -> pd.DataFrame:
+    """Normaliza e enriquece o DataFrame bruto da chain CBOE.
+
+    Garante colunas padronizadas: strike, expiration, dte, call_delta,
+    put_delta (sempre ≤ 0), call_gamma, put_gamma, call_oi, put_oi,
+    call_volume, put_volume, call_iv, put_iv.
+
+    Args:
+        df_raw: DataFrame bruto retornado por fetch_cboe_chain.
+        spot: Preço spot do underlying.
+
+    Returns:
+        DataFrame normalizado com greeks calculados via Black-Scholes quando ausentes.
+
+    Notes:
+        - put_delta = -abs(put_delta) é permanente, não opcional.
+        - DTE calculado a partir de expiration vs. data atual.
+    """
+    now = pd.Timestamp.now().normalize()
+
+    # --- Pivot: agrupa calls e puts por (strike, expiration) ---
+    strike_exp_map: dict = {}
+
+    for _, row in df_raw.iterrows():
+        strike = float(row["strike"])
+        exp = row["expiration"]
+        exp_dt = (
+            pd.to_datetime(exp) if isinstance(exp, str) else pd.Timestamp(exp)
+        ).normalize()
+
+        raw_dte = row.get("dte", None)
+        if raw_dte is not None and not pd.isna(raw_dte):
+            dte = int(raw_dte)
+        else:
+            dte = max(0, (exp_dt - now).days)
+
+        key = (strike, exp_dt)
+        if key not in strike_exp_map:
+            strike_exp_map[key] = {
+                "strike":     strike,
+                "expiration": exp_dt,
+                "dte":        dte,
+                "call_oi":    0.0, "call_vol":   0.0, "call_iv":    0.30,
+                "call_delta": 0.0, "call_gamma": 0.0,
+                "put_oi":     0.0, "put_vol":    0.0, "put_iv":     0.30,
+                "put_delta":  0.0, "put_gamma":  0.0,
+            }
+
+        opt_type = str(row.get("option_type", "")).lower()
+        oi    = float(row.get("open_interest",     0)    or 0)
+        vol   = float(row.get("volume",            0)    or 0)
+        iv    = float(row.get("implied_volatility", 0.30) or 0.30)
+        delta = float(row.get("delta",             0)    or 0)
+        gamma = float(row.get("gamma",             0)    or 0)
+        iv    = iv if iv > 0 else 0.30
+
+        if opt_type == "call":
+            strike_exp_map[key]["call_oi"]    = oi
+            strike_exp_map[key]["call_vol"]   = vol
+            strike_exp_map[key]["call_iv"]    = iv
+            strike_exp_map[key]["call_delta"] = delta
+            strike_exp_map[key]["call_gamma"] = gamma
+        elif opt_type == "put":
+            strike_exp_map[key]["put_oi"]    = oi
+            strike_exp_map[key]["put_vol"]   = vol
+            strike_exp_map[key]["put_iv"]    = iv
+            strike_exp_map[key]["put_delta"] = -abs(delta)  # REGRA PERMANENTE
+            strike_exp_map[key]["put_gamma"] = gamma
+
+    df = pd.DataFrame(list(strike_exp_map.values()))
+
+    if df.empty:
+        log.warning("prepare_chain: DataFrame vazio após pivot")
+        return df
+
+    # Preencher NaN numéricos com 0
+    id_cols = {"strike", "expiration", "dte"}
+    for col in df.columns:
+        if col not in id_cols:
+            df[col] = pd.to_numeric(df[col], errors="coerce").fillna(0.0)
+
+    # Garantir put_delta ≤ 0 em toda a coluna (defesa dupla)
+    df["put_delta"] = -df["put_delta"].abs()
+    # Flags para BS recalculado
+    df["call_gamma_is_bs"] = False
+    df["put_gamma_is_bs"]  = False
+    # Preencher gammas zerados via Black-Scholes
+    df = _recalculate_gamma_bs(df, spot)
+
+    # Ordenar por expiration, strike
+    df = df.sort_values(["expiration", "strike"]).reset_index(drop=True)
+
+    log.info(
+        "prepare_chain: %d strike×exp combinações, DTEs únicos: %s",
+        len(df), sorted(df["dte"].unique()),
+    )
+    return df
+
+
+def _recalculate_gamma_bs(df: pd.DataFrame, spot: float) -> pd.DataFrame:
+    """Preenche gammas zerados via Black-Scholes.
+
+    Quando a CBOE não retorna gamma (zero ou NaN), calcula via BS
+    e marca a flag gamma_is_bs=True para que o FlowCalculator possa
+    excluir esses strikes do cálculo de vanna/charm (que oscilam
+    artificialmente com spot a cada 60s).
+    """
+    RISK_FREE = 0.05
+    for side_marker, side_bs in [("call", "call"), ("put", "put")]:
+        gamma_col = f"{side_bs}_gamma"
+        iv_col    = f"{side_bs}_iv"
+        delta_col = f"{side_bs}_delta"
+        is_bs_col = f"{side_bs}_gamma_is_bs"
+
+        for idx in df.index:
+            if df.loc[idx, gamma_col] > 0:
+                continue  # gamma CBOE real — manter
+            K   = df.loc[idx, "strike"]
+            dte = max(int(df.loc[idx, "dte"]), 1)
+            T   = dte / 365.0
+            sqrt_T = math.sqrt(T)
+            iv  = max(0.05, min(float(df.loc[idx, iv_col]) or 0.30, 2.0))
+
+            if iv <= 0 or T <= 0:
+                continue
+
+            try:
+                d1 = (math.log(spot / K) + (RISK_FREE + 0.5 * iv**2) * T) / (iv * sqrt_T)
+                gamma_bs = _norm_pdf(d1) / (spot * iv * sqrt_T)
+
+                if side_bs == "call":
+                    delta_bs = _norm_cdf(d1)
+                else:
+                    delta_bs = -_norm_cdf(-d1)
+
+                df.loc[idx, gamma_col] = gamma_bs
+                df.loc[idx, delta_col] = delta_bs
+                df.loc[idx, is_bs_col] = True
+            except (ValueError, ZeroDivisionError, OverflowError):
+                continue
+
+    return df
+
+
+def _norm_cdf(x: float) -> float:
+    """Função de distribuição acumulada da normal padrão Φ(x)."""
+    return 0.5 * (1.0 + math.erf(x / math.sqrt(2.0)))
+
+
+# ===========================================================================
+# CAMADA 3 — STUBS DE CÁLCULO (a serem implementados nas Fases 1-7)
+# ===========================================================================
+
+
+def calc_dex_levels(df: pd.DataFrame, spot: float, dte_filter: int | None = None) -> dict:
+    """Calcula níveis DEX (agg e net) na escala sint32.
+
+    Args:
+        df: Chain normalizada (já preparada com put_delta ≤ 0).
+        spot: Spot do underlying (spot_qqq) — usado para logs, não para cálculo.
+        dte_filter: 0 para 0DTE; None para todos DTEs.
+
+    Returns:
+        dict com agg_call_dex, agg_put_dex, agg_dex,
+              net_call_dex, net_put_dex, net_dex.
+
+    Convenção de sinal (confirmado via 2024+ records da API real):
+        - agg_call_dex SEMPRE negativo: perspectiva dealer (short calls)
+        - agg_put_dex  SEMPRE positivo: perspectiva dealer (short puts)
+        - agg_dex = agg_call_dex + agg_put_dex
+        - net_dex = net_call_dex + net_put_dex (NÃO agg_dex)
+
+    agg vs net:
+        - agg_* usa OPEN INTEREST (OI) — exposição agregada total
+        - net_* usa VOLUME — exposição líquida da sessão atual
+        - Confirmado via análise: nc/ac ≈ call_vol/call_oi, np/ap ≈ put_vol/put_oi
+
+    Fórmulas:
+        agg_call_dex = -Σ(call_delta × call_oi)       ← dealer perspective
+        agg_put_dex  = -Σ(put_delta × put_oi)         ← dealer perspective (= Σ|put_delta| × put_oi)
+        net_call_dex = -Σ(call_delta × call_volume)   ← dealer perspective, usa volume
+        net_put_dex  = -Σ(put_delta × put_volume)     ← dealer perspective, usa volume
+
+    SEM CONTRACT_MULT — escala sint32 conforme API real.
+    """
+    if df.empty:
+        log.warning("calc_dex_levels: df vazio — retornando zeros")
+        return {
+            "agg_call_dex": 0.0, "agg_put_dex": 0.0, "agg_dex": 0.0,
+            "net_call_dex": 0.0, "net_put_dex": 0.0, "net_dex": 0.0,
+        }
+
+    # Filtrar por DTE se necessário
+    if dte_filter is not None:
+        df_f = df[df["dte"] == dte_filter].copy()
+        if df_f.empty:
+            min_dte = int(df["dte"].min())
+            df_f = df[df["dte"] == min_dte].copy()
+    else:
+        df_f = df.copy()
+
+    # --- Agregar por strike ---
+    by_strike = df_f.groupby("strike", sort=True).apply(
+        lambda g: pd.Series({
+            "call_delta":  (g["call_delta"] * g["call_oi"]).sum(),
+            "put_delta":   (g["put_delta"]  * g["put_oi"]).sum(),
+            "call_vol_delta": (g["call_delta"] * g["call_vol"]).sum(),
+            "put_vol_delta":  (g["put_delta"]  * g["put_vol"]).sum(),
+        })
+    ).reset_index()
+
+    if by_strike.empty:
+        return {
+            "agg_call_dex": 0.0, "agg_put_dex": 0.0, "agg_dex": 0.0,
+            "net_call_dex": 0.0, "net_put_dex": 0.0, "net_dex": 0.0,
+        }
+
+    # --- agg DEX (usando OI) — perspectiva dealer ---
+    # call_delta é positivo (call), put_delta é negativo (put)
+    # Dealer perspective: short calls = -call_delta, short puts = -put_delta
+    agg_call_dex_raw = by_strike["call_delta"].sum()      # positivo (call_delta > 0)
+    agg_put_dex_raw  = by_strike["put_delta"].sum()        # negativo (put_delta < 0)
+
+    # Dealer perspective: inverter sinais
+    # agg_call_dex = -agg_call_dex_raw → NEGATIVO (dealer short calls)
+    # agg_put_dex  = -agg_put_dex_raw  → POSITIVO (dealer short puts, -negativo = positivo)
+    agg_call_dex = float(-agg_call_dex_raw)
+    agg_put_dex  = float(-agg_put_dex_raw)
+    agg_dex      = agg_call_dex + agg_put_dex
+
+    # --- net DEX (usando VOLUME) — perspectiva dealer ---
+    net_call_dex_raw = by_strike["call_vol_delta"].sum()   # positivo
+    net_put_dex_raw  = by_strike["put_vol_delta"].sum()    # negativo
+
+    net_call_dex = float(-net_call_dex_raw)  # dealer perspective → NEGATIVO
+    net_put_dex  = float(-net_put_dex_raw)   # dealer perspective → POSITIVO
+    net_dex      = net_call_dex + net_put_dex
+
+    log.debug(
+        "calc_dex_levels: agg_call=%.2f agg_put=%.2f agg_dex=%.2f "
+        "net_call=%.2f net_put=%.2f net_dex=%.2f (strikes=%d)",
+        agg_call_dex, agg_put_dex, agg_dex,
+        net_call_dex, net_put_dex, net_dex,
+        len(by_strike),
+    )
+
+    return {
+        "agg_call_dex": agg_call_dex,
+        "agg_put_dex":  agg_put_dex,
+        "agg_dex":      agg_dex,
+        "net_call_dex": net_call_dex,
+        "net_put_dex":  net_put_dex,
+        "net_dex":      net_dex,
+    }
+
+
+def calc_walls(df: pd.DataFrame, mult: float = 1.0) -> dict:
+    """Calcula Call/Put Wall por OI e Vol na escala sint32 (sem CONTRACT_MULT).
+
+    Args:
+        df: Chain normalizada (já filtrada por DTE se necessário).
+        mult: Multiplicador (default 1.0 — escala sint32).
+
+    Returns:
+        dict com CALL_WALL_OI, PUT_WALL_OI, CALL_WALL_VOL, PUT_WALL_VOL,
+              zero_mcall, zero_mput, mpos_oi, mneg_oi.
+    """
+    if df.empty:
+        return {
+            "CALL_WALL_OI": 0.0, "PUT_WALL_OI": 0.0,
+            "CALL_WALL_VOL": 0.0, "PUT_WALL_VOL": 0.0,
+            "zero_mcall": 0.0, "zero_mput": 0.0,
+            "mpos_oi": 0.0, "mneg_oi": 0.0,
+        }
+
+    # Agregar por strike
+    by_strike = df.groupby("strike", sort=True).apply(
+        lambda g: pd.Series({
+            "call_oi":    g["call_oi"].sum(),
+            "put_oi":     g["put_oi"].sum(),
+            "call_vol":   g["call_vol"].sum(),
+            "put_vol":    g["put_vol"].sum(),
+            "call_gex":   (g["call_gamma"] * g["call_oi"] * mult).sum(),
+            "put_gex":    (g["put_gamma"]  * g["put_oi"]  * mult).sum(),
+            "call_gex_v": (g["call_gamma"] * g["call_vol"] * mult).sum(),
+            "put_gex_v":  (g["put_gamma"]  * g["put_vol"]  * mult).sum(),
+        })
+    ).reset_index()
+
+    if by_strike.empty:
+        return {
+            "CALL_WALL_OI": 0.0, "PUT_WALL_OI": 0.0,
+            "CALL_WALL_VOL": 0.0, "PUT_WALL_VOL": 0.0,
+            "zero_mcall": 0.0, "zero_mput": 0.0,
+            "mpos_oi": 0.0, "mneg_oi": 0.0,
+        }
+
+    strikes_arr = by_strike["strike"].values
+
+    # Call Wall OI = strike com max call_oi
+    idx_call_oi = int(by_strike["call_oi"].values.argmax())
+    call_wall_oi = float(strikes_arr[idx_call_oi])
+
+    # Put Wall OI = strike com max put_oi
+    idx_put_oi = int(by_strike["put_oi"].values.argmax())
+    put_wall_oi = float(strikes_arr[idx_put_oi])
+
+    # Call Wall Vol = strike com max call_vol
+    idx_call_vol = int(by_strike["call_vol"].values.argmax())
+    call_wall_vol = float(strikes_arr[idx_call_vol])
+
+    # Put Wall Vol = strike com max put_vol
+    idx_put_vol = int(by_strike["put_vol"].values.argmax())
+    put_wall_vol = float(strikes_arr[idx_put_vol])
+
+    # zero_mcall = strike com max call_gex (call gamma × OI)
+    idx_zero_mcall = int(by_strike["call_gex"].values.argmax())
+    zero_mcall = float(strikes_arr[idx_zero_mcall])
+
+    # zero_mput = strike com max put_gex (put gamma × OI)
+    idx_zero_mput = int(by_strike["put_gex"].values.argmax())
+    zero_mput = float(strikes_arr[idx_zero_mput])
+
+    # mpos_oi = strike com max call_oi (aliás: call_wall_oi)
+    mpos_oi = call_wall_oi
+    mneg_oi = put_wall_oi
+
+    return {
+        "CALL_WALL_OI": call_wall_oi,
+        "PUT_WALL_OI":  put_wall_oi,
+        "CALL_WALL_VOL": call_wall_vol,
+        "PUT_WALL_VOL":  put_wall_vol,
+        "zero_mcall": zero_mcall,
+        "zero_mput":  zero_mput,
+        "mpos_oi": mpos_oi,
+        "mneg_oi": mneg_oi,
+    }
+
+
+def calc_gex_curve_levels(df: pd.DataFrame, spot_ref: float) -> dict:
+    """Calcula GEX curve com zero crossing dinâmico.
+
+    Para cada strike, net_gex = call_gex - put_gex (onde put_gex é positivo).
+    Encontra gamma_flip_dinamico via zero crossing do net_gex cumsum.
+
+    Args:
+        df: Chain normalizada.
+        spot_ref: Spot para filtro ±15%.
+
+    Returns:
+        dict com gamma_flip_dinamico, vol_trigger, vol_attack.
+    """
+    _EMPTY = {"gamma_flip_dinamico": 0.0, "vol_trigger": 0.0, "vol_attack": 0.0}
+
+    if df.empty or spot_ref <= 0:
+        return _EMPTY
+
+    # Agregar por strike — net GEX = call_gex - put_gex
+    # GEX = gamma × OI/vol × S × 0.01 — aplicado uniformemente (não altera zero crossing)
+    by_strike = df.groupby("strike", sort=True).apply(
+        lambda g: pd.Series({
+            "call_gex": (g["call_gamma"] * g["call_oi"] * spot_ref * 0.01).sum(),
+            "put_gex":  (g["put_gamma"]  * g["put_oi"] * spot_ref * 0.01).sum(),
+            "call_gex_v": (g["call_gamma"] * g["call_vol"] * spot_ref * 0.01).sum(),
+            "put_gex_v":  (g["put_gamma"]  * g["put_vol"] * spot_ref * 0.01).sum(),
+            "call_oi":   g["call_oi"].sum(),
+            "put_oi":    g["put_oi"].sum(),
+        })
+    ).reset_index()
+
+    if by_strike.empty:
+        return _EMPTY
+
+    strikes_arr = by_strike["strike"].values
+
+    # Filtro ±15% do spot para evitar cruzamentos em strikes muito distantes
+    lo = spot_ref * 0.85
+    hi = spot_ref * 1.15
+    mask_near = (strikes_arr >= lo) & (strikes_arr <= hi)
+
+    if mask_near.sum() < 3:
+        # Muito poucos strikes próximos — usar toda a chain
+        mask_near = slice(None)
+
+    strikes_near = strikes_arr[mask_near]
+
+    # Net GEX por strike (call_gex - put_gex; put_gex é positivo)
+    net_gex = (
+        by_strike["call_gex"].values[mask_near]
+        - by_strike["put_gex"].values[mask_near]
+    )
+
+    # Cumsum GEX para encontrar gamma flip
+    gex_cumsum = np.cumsum(net_gex)
+
+    # Zero crossing do cumsum → gamma_flip_dinamico
+    gamma_flip, crossed = _zero_cross_x(strikes_near, gex_cumsum)
+
+    if not crossed or gamma_flip <= 0:
+        # Fallback: ponto com |gex_cumsum| mínimo
+        idx_min = int(np.argmin(np.abs(gex_cumsum)))
+        gamma_flip = float(strikes_near[idx_min])
+
+    # vol_trigger e vol_attack: strikes com maior |net_gex_vol| acima/abaixo do spot
+    net_gex_v = (
+        by_strike["call_gex_v"].values
+        - by_strike["put_gex_v"].values
+    )
+
+    mask_above = strikes_arr >= spot_ref
+    mask_below = strikes_arr < spot_ref
+
+    vol_trigger = 0.0
+    vol_attack  = 0.0
+    if mask_above.any():
+        idx_atk = int(np.argmax(np.abs(net_gex_v[mask_above])))
+        vol_attack = float(strikes_arr[mask_above][idx_atk])
+    if mask_below.any():
+        idx_trg = int(np.argmax(np.abs(net_gex_v[mask_below])))
+        vol_trigger = float(strikes_arr[mask_below][idx_trg])
+
+    return {
+        "gamma_flip_dinamico": float(gamma_flip),
+        "vol_trigger": vol_trigger,
+        "vol_attack":  vol_attack,
+    }
+
+
+def calc_structural_levels(df: pd.DataFrame, spot_ref: float) -> dict:
+    """Calcula níveis estruturais (GAMMA FLIP via cumsum).
+
+    Aplica percentil de liquidez (PERCENTIL_LIQ = 0.20) sobre subset ±15%
+    do spot para selecionar strikes líquidos, depois encontra o zero crossing
+    do cumsum GEX.
+
+    Args:
+        df: Chain normalizada.
+        spot_ref: Spot para filtro ±15%.
+
+    Returns:
+        dict com zero_gamma (float), GAMMA FLIP ESTRUTURAL, DELTA FLIP OI.
+    """
+    _EMPTY = {
+        "zero_gamma": np.nan,
+        "GAMMA FLIP ESTRUTURAL": 0.0,
+        "DELTA FLIP OI": 0.0,
+    }
+
+    if df.empty or spot_ref <= 0:
+        return _EMPTY
+
+    # Agregar por strike — GEX = gamma × OI/vol × S × 0.01 (consistente com build_chain_strikes)
+    by_strike = df.groupby("strike", sort=True).apply(
+        lambda g: pd.Series({
+            "call_gex": (g["call_gamma"] * g["call_oi"] * spot_ref * 0.01).sum(),
+            "put_gex":  (g["put_gamma"]  * g["put_oi"] * spot_ref * 0.01).sum(),
+            "call_gex_v": (g["call_gamma"] * g["call_vol"] * spot_ref * 0.01).sum(),
+            "put_gex_v":  (g["put_gamma"]  * g["put_vol"]  * spot_ref * 0.01).sum(),
+            "call_dex": (g["call_delta"] * g["call_oi"]).sum(),
+            "put_dex":  (g["put_delta"]  * g["put_oi"]).sum(),
+            "call_oi":  g["call_oi"].sum(),
+            "put_oi":   g["put_oi"].sum(),
+            "call_vol": g["call_vol"].sum(),
+            "put_vol":  g["put_vol"].sum(),
+        })
+    ).reset_index()
+
+    if by_strike.empty:
+        return _EMPTY
+
+    strikes_arr = by_strike["strike"].values
+
+    # Filtro ±15% do spot
+    lo = spot_ref * 0.85
+    hi = spot_ref * 1.15
+    mask_price = (strikes_arr >= lo) & (strikes_arr <= hi)
+
+    if mask_price.sum() < 5:
+        lo = spot_ref * 0.80
+        hi = spot_ref * 1.20
+        mask_price = (strikes_arr >= lo) & (strikes_arr <= hi)
+
+    if mask_price.sum() == 0:
+        return _EMPTY
+
+    strikes_filt = strikes_arr[mask_price]
+
+    # Filtro de liquidez
+    total_oi  = by_strike["call_oi"].values + by_strike["put_oi"].values
+    total_vol = by_strike["call_vol"].values + by_strike["put_vol"].values
+
+    oi_threshold  = np.percentile(total_oi[mask_price],  100 * (1 - PERCENTIL_LIQ)) if mask_price.sum() > 1 else 0
+    vol_threshold = np.percentile(total_vol[mask_price], 100 * (1 - PERCENTIL_LIQ)) if mask_price.sum() > 1 else 0
+
+    liq_mask = mask_price.copy()
+    liq_mask[mask_price] = (
+        (total_oi[mask_price] >= oi_threshold) |
+        (total_vol[mask_price] >= vol_threshold)
+    )
+
+    if liq_mask.sum() < 3:
+        liq_mask = mask_price
+
+    strikes_liq = strikes_arr[liq_mask]
+
+    # ── Zero_gamma via CUMSUM do net_gex_vol + clamp 3% ─────────────────────
+    # Fórmula documentada (cboe-server-v2.md §Fórmulas):
+    #   zero_gamma = strike onde net_gex_vol cruza zero (volume-based cumsum)
+    #   Fallback: spot se >3% do spot
+    # Usa CUMSUM em TODOS os strikes (idêntico build_chain_strikes linha ~1625).
+    # O clamp 3% é ESSENCIAL: quando net_gex_vol é sempre negativo (puts dominam),
+    # o cumsum nunca cruza zero e o _zero_cross_x retorna o strike na borda da chain.
+    # O clamp corrige para o spot nestes casos.
+    # REF: cboe-server-v2.md linha 61, api-gexbot-referencia.md §3.5, build_chain_strikes.
+    net_gex_vol = (
+        by_strike["call_gex_v"].values
+        - by_strike["put_gex_v"].values
+    )
+    gex_cumsum = np.cumsum(net_gex_vol)
+    flip_estrutural, _ = _zero_cross_x(strikes_arr, gex_cumsum)
+
+    zero_gamma = float(flip_estrutural) if flip_estrutural > 0 else spot_ref * 0.95
+    # Clamp 3%: mesmo critério do build_chain_strikes
+    if spot_ref > 0 and zero_gamma > 0 and abs(zero_gamma - spot_ref) / spot_ref > 0.03:
+        zero_gamma = spot_ref
+
+    # DELTA FLIP OI: zero crossing do cumsum DEX
+    net_dex = (
+        by_strike["call_dex"].values[liq_mask]
+        + by_strike["put_dex"].values[liq_mask]  # put_dex é negativo
+    )
+    dex_cumsum = np.cumsum(net_dex)
+    delta_flip, _ = _zero_cross_x(strikes_liq, dex_cumsum)
+
+    return {
+        "zero_gamma": zero_gamma,
+        "GAMMA FLIP ESTRUTURAL": float(flip_estrutural),
+        "DELTA FLIP OI": float(delta_flip) if delta_flip > 0 else 0.0,
+    }
+
+
+def calc_gex_levels(df: pd.DataFrame, spot: float, dte_filter: int | None = None) -> dict:
+    """Agrega todos os sub-cálculos GEX em um dict canônico.
+
+    Args:
+        df: Chain normalizada.
+        spot: Spot do underlying (spot_qqq).
+        dte_filter: 0 para 0DTE; None para todos DTEs.
+
+    Returns:
+        dict com todos os campos do contrato (níveis, walls, zero_gamma, etc.).
+
+    Notes:
+        - Sem CONTRACT_MULT (escala sint32 conforme API real).
+        - zero_gamma via gamma_flip_estrutural usando df COMPLETO (todos DTEs).
+        - z_mlgamma/z_msgamma = strike de max/min net_gex (0DTE).
+        - net_gex = Σ(call_gex) - Σ(put_gex) com sinal dealer (call_gex positivo, put_gex positivo).
+    """
+    if df.empty or spot <= 0:
+        log.warning("calc_gex_levels: df vazio ou spot inválido (%.2f)", spot)
+        return _empty_result()
+
+    # Filtrar por DTE se solicitado
+    if dte_filter is not None:
+        df_f = df[df["dte"] == dte_filter].copy()
+        if df_f.empty:
+            min_dte = int(df["dte"].min())
+            df_f = df[df["dte"] == min_dte].copy()
+    else:
+        df_f = df.copy()
+
+    if df_f.empty:
+        return _empty_result()
+
+    # --- Sub-cálculos ---
+    walls = calc_walls(df_f, mult=spot * 0.01)
+    curve = calc_gex_curve_levels(df_f, spot_ref=spot)
+    # zero_gamma usa df COMPLETO (todos DTEs), igual build_chain_strikes.
+    # O df_f (DTE filtrado) distorce o cumsum porque só tem 0DTE.
+    # REF: build_chain_strikes linha ~1625, cboe-server-v2.md linha 61.
+    struct = calc_structural_levels(df, spot_ref=spot)
+
+    # --- zero_gamma: structural → dinâmico → walls ---
+    zero_gamma_raw = struct.get("zero_gamma", np.nan)
+    if zero_gamma_raw is None or (
+        isinstance(zero_gamma_raw, float) and math.isnan(zero_gamma_raw)
+    ):
+        gfd = curve.get("gamma_flip_dinamico", 0.0) or 0.0
+        if gfd > 0:
+            zero_gamma = gfd
+        else:
+            cw = walls.get("CALL_WALL_OI", 0.0) or 0.0
+            pw = walls.get("PUT_WALL_OI", 0.0) or 0.0
+            zero_gamma = (cw + pw) / 2.0 if (cw > 0 and pw > 0) else spot * 0.95
+    else:
+        zero_gamma = float(zero_gamma_raw)
+
+    # --- Agregar por strike para níveis (GEX = gamma × OI/vol × S × 0.01) ---
+    by_strike = df_f.groupby("strike", sort=True).apply(
+        lambda g: pd.Series({
+            "call_gex":  (g["call_gamma"] * g["call_oi"] * spot * 0.01).sum(),
+            "put_gex":   (g["put_gamma"]  * g["put_oi"] * spot * 0.01).sum(),
+            "call_gex_v": (g["call_gamma"] * g["call_vol"] * spot * 0.01).sum(),
+            "put_gex_v":  (g["put_gamma"]  * g["put_vol"] * spot * 0.01).sum(),
+            "call_oi":   g["call_oi"].sum(),
+            "put_oi":    g["put_oi"].sum(),
+            "call_delta": g["call_delta"].sum(),
+            "put_delta":  g["put_delta"].sum(),
+        })
+    ).reset_index()
+
+    strikes_arr = by_strike["strike"].values if not by_strike.empty else np.array([], float)
+
+    if len(strikes_arr) == 0:
+        return _empty_result()
+
+    # --- net_gex: call_gex - put_gex (sint32 scale, sem CONTRACT_MULT) ---
+    net_gex_arr = by_strike["call_gex"].values - by_strike["put_gex"].values
+    net_gex = float(net_gex_arr.sum())
+
+    # --- net_gex_vol: por Volume ---
+    net_gex_vol_arr = by_strike["call_gex_v"].values - by_strike["put_gex_v"].values
+    net_gex_vol = float(net_gex_vol_arr.sum())
+
+    # --- z_mlgamma / z_msgamma (volume-based, conforme API real) ---
+    # Usa net_gex_vol_arr em vez de net_gex_arr (OI) para alinhar com
+    # a fórmula "spline interpolation on gex by volume" da API GexBot.
+    if len(net_gex_vol_arr) > 0:
+        _z_ml = float(strikes_arr[int(net_gex_vol_arr.argmax())])
+        _z_ms = float(strikes_arr[int(net_gex_vol_arr.argmin())])
+    else:
+        _z_ml = _z_ms = 0.0
+
+    # --- mpos_vol / mneg_vol (por Volume) ---
+    if len(net_gex_vol_arr) > 0:
+        mpos_vol = float(strikes_arr[int(net_gex_vol_arr.argmax())])
+        mneg_vol = float(strikes_arr[int(net_gex_vol_arr.argmin())])
+    else:
+        mpos_vol = mneg_vol = 0.0
+
+    # --- mpos_oi / mneg_oi (via walls) ---
+    mpos_oi = float(walls.get("CALL_WALL_OI", 0) or 0)
+    mneg_oi = float(walls.get("PUT_WALL_OI", 0) or 0)
+
+    # --- zero_mcall / zero_mput (da calc_walls) ---
+    zero_mcall = float(walls.get("zero_mcall", 0) or 0)
+    zero_mput  = float(walls.get("zero_mput", 0) or 0)
+
+    # --- one_mcall / one_mput (mesmo que walls para o filtro atual) ---
+    one_mcall = mpos_oi
+    one_mput  = mneg_oi
+
+    # --- GEX extremos por tipo ---
+    gex_call_max = float(strikes_arr[int(by_strike["call_gex"].values.argmax())]) if len(by_strike) > 0 else 0.0
+    gex_put_max  = float(strikes_arr[int(by_strike["put_gex"].values.argmax())]) if len(by_strike) > 0 else 0.0
+
+    # --- min_dte / sec_min_dte ---
+    dtes_sorted = sorted(df["dte"].unique())
+    min_dte     = int(dtes_sorted[0]) if len(dtes_sorted) > 0 else 0
+    sec_min_dte = int(dtes_sorted[1]) if len(dtes_sorted) > 1 else min_dte
+
+    return {
+        "zero_gamma":    zero_gamma,
+        "z_mlgamma":     _z_ml,
+        "z_msgamma":     _z_ms,
+        "o_mlgamma":     0.0,  # preenchido por calc_overnight_levels
+        "o_msgamma":     0.0,
+        "call_wall_oi":  mpos_oi,
+        "put_wall_oi":   mneg_oi,
+        "call_wall_vol": float(walls.get("CALL_WALL_VOL", 0) or 0),
+        "put_wall_vol":  float(walls.get("PUT_WALL_VOL", 0) or 0),
+        "zero_mcall":    zero_mcall,
+        "zero_mput":     zero_mput,
+        "one_mcall":     one_mcall,
+        "one_mput":      one_mput,
+        "net_gex":       net_gex,
+        "net_gex_vol":   net_gex_vol,
+        "mpos_vol":      mpos_vol,
+        "mneg_vol":      mneg_vol,
+        "mpos_oi":       mpos_oi,
+        "mneg_oi":       mneg_oi,
+        # DEX — zero, será substituído por calc_dex_levels no merge
+        "agg_call_dex": 0.0, "agg_put_dex": 0.0, "agg_dex": 0.0,
+        "net_call_dex": 0.0, "net_put_dex": 0.0, "net_dex": 0.0,
+        # DEX All-DTE — zero
+        "one_agg_call_dex": 0.0, "one_agg_put_dex": 0.0, "one_agg_dex": 0.0,
+        "one_net_dex": 0.0, "one_net_call_dex": 0.0, "one_net_put_dex": 0.0,
+        # Flows — zero, preenchido pelo FlowCalculator
+        "zgr": 0.0, "ogr": 0.0, "zcvr": 0.0, "ocvr": 0.0,
+        "gexoflow": 0.0, "one_gexoflow": 0.0,
+        "cvroflow": 0.0, "one_cvroflow": 0.0,
+        "dexoflow": 0.0, "one_dexoflow": 0.0,
+        # Second-order greeks
+        "zvanna": 0.0, "ovanna": 0.0, "zcharm": 0.0, "ocharm": 0.0,
+        # Flip dinâmico / estrutural
+        "gamma_flip_estrutural": float(struct.get("GAMMA FLIP ESTRUTURAL", 0) or 0),
+        "delta_flip_oi":         float(struct.get("DELTA FLIP OI", 0) or 0),
+        "gamma_flip_dinamico":   float(curve.get("gamma_flip_dinamico", 0)),
+        "vol_trigger":           float(curve.get("vol_trigger", 0)),
+        "vol_attack":            float(curve.get("vol_attack", 0)),
+        # GEX extremos
+        "gex_call_max":  gex_call_max,
+        "gex_put_max":   gex_put_max,
+        "gamma_pos_oi":  gex_call_max,
+        "gamma_neg_oi":  gex_put_max,
+        "gamma_pos_vol": mpos_vol,
+        "gamma_neg_vol": mneg_vol,
+        "delta_pos_oi":  float(strikes_arr[int(by_strike["call_delta"].values.argmax())]) if len(by_strike) > 0 else 0.0,
+        "delta_neg_oi":  float(strikes_arr[int(by_strike["put_delta"].values.argmax())]) if len(by_strike) > 0 else 0.0,
+        "delta_pos_vol": 0.0,
+        "delta_neg_vol": 0.0,
+        # DTE info
+        "min_dte":    min_dte,
+        "sec_min_dte": sec_min_dte,
+        # state_* (cópias para compatibilidade NT)
+        "state_zero_gamma": zero_gamma,
+        "state_mpos_vol":   mpos_vol,
+        "state_mneg_vol":   mneg_vol,
+        "state_net_gex_vol": net_gex_vol,
+    }
+
+
+def calc_overnight_levels(df_full: pd.DataFrame, spot: float) -> dict:
+    """Calcula níveis All-DTE (o_mlgamma, o_msgamma, one_*).
+
+    Esta é a ÚNICA fonte de o_mlgamma e o_msgamma.
+    NUNCA retorna cópia de z_mlgamma/z_msgamma (SPEC anti-pattern #4).
+
+    Args:
+        df_full: Chain completa (sem filtro de DTE).
+        spot: Spot do underlying.
+
+    Returns:
+        dict com o_mlgamma, o_msgamma, one_mcall, one_mput,
+              one_agg_call_dex, one_agg_put_dex, one_agg_dex,
+              one_net_dex, one_net_call_dex, one_net_put_dex.
+    """
+    _EMPTY = {
+        "o_mlgamma": 0.0, "o_msgamma": 0.0,
+        "one_mcall": 0.0, "one_mput": 0.0,
+        "one_agg_call_dex": 0.0, "one_agg_put_dex": 0.0, "one_agg_dex": 0.0,
+        "one_net_dex": 0.0, "one_net_call_dex": 0.0, "one_net_put_dex": 0.0,
+    }
+
+    if df_full.empty or spot <= 0:
+        log.warning("calc_overnight_levels: df vazio ou spot inválido (%.2f)", spot)
+        return _EMPTY
+
+    # --- o_mlgamma / o_msgamma: max/min net_gex usando TODA a chain ---
+    # GEX = gamma × OI/vol × S × 0.01 (consistente com build_chain_strikes)
+    by_strike = df_full.groupby("strike", sort=True).apply(
+        lambda g: pd.Series({
+            "call_gex": (g["call_gamma"] * g["call_oi"] * spot * 0.01).sum(),
+            "put_gex":  (g["put_gamma"]  * g["put_oi"] * spot * 0.01).sum(),
+            "call_gex_v": (g["call_gamma"] * g["call_vol"] * spot * 0.01).sum(),
+            "put_gex_v":  (g["put_gamma"]  * g["put_vol"] * spot * 0.01).sum(),
+            "call_oi":  g["call_oi"].sum(),
+            "put_oi":   g["put_oi"].sum(),
+            "call_delta": g["call_delta"].sum(),
+            "put_delta":  g["put_delta"].sum(),
+            "call_vol_delta": (g["call_delta"] * g["call_vol"]).sum(),
+            "put_vol_delta":  (g["put_delta"]  * g["put_vol"]).sum(),
+        })
+    ).reset_index()
+
+    if by_strike.empty:
+        return _EMPTY
+
+    strikes_arr = by_strike["strike"].values
+
+    # --- one_mlgamma / one_msgamma (All-DTE GEX) ---
+    net_gex_arr = by_strike["call_gex"].values - by_strike["put_gex"].values
+    if len(net_gex_arr) > 0:
+        o_mlgamma = float(strikes_arr[int(net_gex_arr.argmax())])
+        o_msgamma = float(strikes_arr[int(net_gex_arr.argmin())])
+    else:
+        o_mlgamma = o_msgamma = 0.0
+
+    # --- one_mcall / one_mput (All-DTE walls) ---
+    idx_call = int(by_strike["call_oi"].values.argmax()) if len(by_strike) > 0 else 0
+    idx_put  = int(by_strike["put_oi"].values.argmax())  if len(by_strike) > 0 else 0
+    one_mcall = float(strikes_arr[idx_call])
+    one_mput  = float(strikes_arr[idx_put])
+
+    # --- one_agg_call_dex / one_agg_put_dex (All-DTE, dealer perspective) ---
+    call_delta_oi = float(-by_strike["call_delta"].sum())   # dealer perspective
+    put_delta_oi  = float(-by_strike["put_delta"].sum())    # dealer perspective
+    one_agg_call_dex = call_delta_oi
+    one_agg_put_dex  = put_delta_oi
+    one_agg_dex      = one_agg_call_dex + one_agg_put_dex
+
+    # --- one_net_call_dex / one_net_put_dex (All-DTE, usa volume) ---
+    call_delta_vol = float(-by_strike["call_vol_delta"].sum())  # dealer perspective
+    put_delta_vol  = float(-by_strike["put_vol_delta"].sum())   # dealer perspective
+    one_net_call_dex = call_delta_vol
+    one_net_put_dex  = put_delta_vol
+    one_net_dex      = one_net_call_dex + one_net_put_dex
+
+    log.debug(
+        "calc_overnight_levels: o_mlg=%.0f o_msg=%.0f one_mcall=%.0f one_mput=%.0f "
+        "one_agg_dex=%.2f one_net_dex=%.2f (strikes=%d)",
+        o_mlgamma, o_msgamma, one_mcall, one_mput,
+        one_agg_dex, one_net_dex, len(by_strike),
+    )
+
+    return {
+        "o_mlgamma": o_mlgamma,
+        "o_msgamma": o_msgamma,
+        "one_mcall": one_mcall,
+        "one_mput":  one_mput,
+        "one_agg_call_dex": one_agg_call_dex,
+        "one_agg_put_dex":  one_agg_put_dex,
+        "one_agg_dex":      one_agg_dex,
+        "one_net_dex":      one_net_dex,
+        "one_net_call_dex": one_net_call_dex,
+        "one_net_put_dex":  one_net_put_dex,
+    }
+
+
+class FlowCalculator:
+    """Computes gamma/vanna exposures and imbalance-based flows.
+
+    Attributes
+    ----------
+    CONTRACT_MULT : int
+        Contract multiplier for notional calculations.
+    GEXOFLOW_SCALE : float
+        Scaling factor for GEX flow values.
+    DEXOFLOW_SCALE : float
+        Scaling factor for DEX flow values.
+    """
+
+    CONTRACT_MULT = 1       # ALINHADO com módulo global. Fix 24/Jul: era 100, causava
+                            # assimetria entre níveis DEX (calc_dex_levels, sem mult)
+                            # e flows DEX (que usavam este CONTRACT_MULT=100).
+                            # REF: sessao-24jul2026-analise, 697 captures pareadas.
+    GEXOFLOW_SCALE = 1.0 / 176000.0
+    DEXOFLOW_SCALE = 1.0 / 37300.0
+
+    def __init__(self):
+        self.reset()
+
+    def reset(self):
+        """Clear all stored state. Mínimo — zgr/zcvr são absolutos, não precisam de tracking."""
+        pass
+
+    @staticmethod
+    def _bs_d1(S, K, T, sigma, r=0.05):
+        """Compute Black-Scholes d1."""
+        if sigma <= 0.0 or T <= 0.0 or K <= 0.0:
+            return 0.0
+        try:
+            return (math.log(S / K) + (r + 0.5 * sigma * sigma) * T) / (
+                sigma * math.sqrt(T)
+            )
+        except (ValueError, ZeroDivisionError):
+            return 0.0
+
+    def _calc_exposures(self, df, spot):
+        """Return gamma, vanna, and delta exposures for a chain DataFrame.
+
+        gamma_exp = Sum(call_gamma*oi*spot*0.01) - Sum(put_gamma*oi*spot*0.01)
+        vanna_exp = Sum(sign * phi(d1) * d2 * oi)
+        dex_exp   = Sum(call_delta*oi) + Sum(put_delta*oi)
+        """
+        gamma_exp = 0.0
+        vanna_exp = 0.0
+        dex_exp = 0.0
+        r = 0.05
+
+        for _, row in df.iterrows():
+            strike = row.get("strike", 0.0)
+            dte = row.get("dte", 0)
+            T = max(dte, 0.001) / 365.0
+
+            call_g = row.get("call_gamma", 0.0)
+            put_g = row.get("put_gamma", 0.0)
+            call_d = row.get("call_delta", 0.0)
+            put_d = row.get("put_delta", 0.0)
+            call_oi = row.get("call_oi", 0.0)
+            put_oi = row.get("put_oi", 0.0)
+
+            gamma_exp += call_g * call_oi * spot * 0.01
+            gamma_exp -= put_g * put_oi * spot * 0.01
+            dex_exp += call_d * call_oi + put_d * put_oi
+
+            # R3 (25/Jul, branch calibration/v4): sinal da vanna invertido.
+            # Antes: call=-1.0/put=+1.0 ("dealer perspective", aprovado no fix 24/Jul).
+            # Depois de teste empirico (P2, 366 captures, _sign_test_24Jul):
+            #   ovanna sp_invertido=0.79 (orig vs -nosso) vs sp_dir=0.21 (orig vs nosso)
+            #   spearman=0.85 → convencao oposta a da API GexBot.
+            # Research industria: aaguiar10/gflows usa call_vex - put_vex (subtrai puts).
+            #   call_vex - put_vex = phi*d2*(call_oi - put_oi)
+            #   nosso formula antiga: -phi*d2*call_oi + phi*d2*put_oi = -(call_vex - put_vex)
+            # Referencia: _sign_test_2026-07-24.json, sessao-25jul2026-calibracao.md
+            for side, sign, iv_col, oi_col in [
+                ("call",  1.0, "call_iv", "call_oi"),
+                ("put",  -1.0, "put_iv",  "put_oi"),
+            ]:
+                iv_val = row.get(iv_col, 0.0)
+                oi_val = row.get(oi_col, 0.0)
+                if iv_val <= 0.0 or oi_val <= 0.0 or strike <= 0.0 or T <= 0:
+                    continue
+                try:
+                    d1 = self._bs_d1(spot, strike, T, iv_val, r)
+                    d2 = d1 - iv_val * math.sqrt(T)
+                    phi_d1 = _norm_pdf(d1)
+                    vanna_exp += sign * phi_d1 * d2 * oi_val
+                except (ValueError, ZeroDivisionError):
+                    continue
+
+        return {"gamma_exp": gamma_exp, "vanna_exp": vanna_exp, "dex_exp": dex_exp}
+
+    def update(self, df, spot, df_raw=None):
+        """Process a new chain snapshot; return flow values.
+
+        zgr/zcvr/ogr/ocvr = exposições ABSOLUTAS (sempre disponíveis,
+                             inclusive no 1o ciclo).
+
+        gexoflow/dexoflow/cvroflow = volume-imbalance-based
+            (requer df_raw com bid/ask para classificar trades).
+
+        Parameters
+        ----------
+        df : pd.DataFrame
+            Processed chain (output of prepare_chain).
+        spot : float
+            Underlying price.
+        df_raw : pd.DataFrame or None
+            Raw chain (before pivot) for imbalance calculations.
+
+        Returns
+        -------
+        dict with keys: zgr, ogr, zcvr, ocvr,
+                        gexoflow, one_gexoflow,
+                        dexoflow, one_dexoflow,
+                        cvroflow, one_cvroflow
+        """
+        # ── DTE selection: zgr/ogr/zcvr/ocvr usam TODOS os DTEs ─────────
+        # Fix 24/Jul v3: zgr (0DTE-only) produzia valores 35× menores que o
+        # ORIG. A raiz: a seleção dte<=0 pega poucos strikes, e a API original
+        # usa a chain COMPLETA para o "zero" period do calculo de zgr/zcvr.
+        # ogr/ocvr (all-DTE) já batiam com o ORIG (ratio ~1.0 scale /9).
+        # Agora zgr/zcvr usam o mesmo df completo que ogr/ocvr.
+        # A calibração adicional do fator S² vs S×0.01 está em _flow_scales.
+        # REF: captura pareada 24/Jul — orig zgr/ogr ratio ≈ 10 (NQ_NDX).
+        df_z = df.copy()  # zgr = ogr (mesmo conjunto de strikes)
+
+        exp_all = self._calc_exposures(df, spot)
+        exp_z = self._calc_exposures(df_z, spot)
+
+        # ── Exposições ABSOLUTAS (zgr/zcvr/ogr/ocvr) ──────────────────────────
+        # Confirmado via 697 captures da API (23/Jul): zgr e zcvr são exposições
+        # GAMMA e VANNA absolutas, NÃO deltas entre ciclos.
+        # Evidência: zgr varia suavemente (24→56→88→153), média -1994 (não ~0),
+        # trocas de sinal 9/696 (1.3%, não 50%+ como esperado para deltas).
+        # REF: sessao-21jul2026-resume, api-gexbot-referencia §3.4, análise 24/Jul.
+        zgr  = exp_z["gamma_exp"]
+        ogr  = exp_all["gamma_exp"]
+        zcvr = exp_z["vanna_exp"]
+        ocvr = exp_all["vanna_exp"]
+
+        # --- Imbalance flows (requer df_raw) ---
+        gexoflow = 0.0; one_gexoflow = 0.0
+        dexoflow = 0.0; one_dexoflow = 0.0
+        cvroflow = 0.0; one_cvroflow = 0.0
+
+        if df_raw is not None:
+            gexoflow, one_gexoflow = self._calc_imbalance_gexoflow(df_raw, spot)
+            dexoflow, one_dexoflow = self._calc_imbalance_dexoflow(df_raw, spot)
+            cvroflow, one_cvroflow = self._calc_imbalance_cvroflow(df_raw, spot)
+            # Negar para alinhar com convenção da API original (dealer perspective)
+            FLOW_SIGN = -1.0
+            gexoflow *= FLOW_SIGN; one_gexoflow *= FLOW_SIGN
+            dexoflow *= FLOW_SIGN; one_dexoflow *= FLOW_SIGN
+            cvroflow *= FLOW_SIGN; one_cvroflow *= FLOW_SIGN
+
+        return {
+            "zgr": zgr, "ogr": ogr,
+            "zcvr": zcvr, "ocvr": ocvr,
+            "gexoflow": gexoflow, "one_gexoflow": one_gexoflow,
+            "dexoflow": dexoflow, "one_dexoflow": one_dexoflow,
+            "cvroflow": cvroflow, "one_cvroflow": one_cvroflow,
+        }
+
+    @staticmethod
+    def _build_stk_dict(df_raw):
+        """Aggregate call/put volume per strike for imbalance tracking."""
+        stk = {}
+        for _, row in df_raw.iterrows():
+            strike = row.get("strike")
+            if strike is None:
+                continue
+            try:
+                strike_f = float(strike)
+            except (ValueError, TypeError):
+                continue
+            if strike_f not in stk:
+                stk[strike_f] = {"call_vol": 0.0, "put_vol": 0.0}
+            opt_type = str(row.get("option_type", "")).lower()
+            vol = float(row.get("volume", 0))
+            if opt_type == "call":
+                stk[strike_f]["call_vol"] += vol
+            elif opt_type == "put":
+                stk[strike_f]["put_vol"] += vol
+        return stk
+
+    @staticmethod
+    def _classify_stk_side(row):
+        """Classify a trade as BUY, SELL, or NEUTRAL via quote rule."""
+        bid = row.get("bid", None)
+        ask = row.get("ask", None)
+        last = row.get("last", None) or row.get("last_trade_price", None) or row.get("close", None) or row.get("price", None)
+
+        if bid is not None and ask is not None and last is not None:
+            try:
+                bid_f, ask_f, last_f = float(bid), float(ask), float(last)
+            except (ValueError, TypeError):
+                return "NEUTRAL"
+            if bid_f <= 0.0 or ask_f <= 0.0:
+                return "NEUTRAL"
+            mid = (bid_f + ask_f) / 2.0
+            tol = (ask_f - bid_f) * 0.1
+            if last_f > mid + tol:
+                return "BUY"
+            elif last_f < mid - tol:
+                return "SELL"
+            return "NEUTRAL"
+        return "NEUTRAL"
+
+    @staticmethod
+    def _volume_based_gex_bias(df_raw, spot):
+        """Volume-based GEX bias (call_vs_put) como fallback quando não há bid/ask."""
+        if df_raw is None or df_raw.empty or spot == 0.0:
+            return 0.0, 0.0
+        call_gex_v = 0.0
+        put_gex_v = 0.0
+        for _, row in df_raw.iterrows():
+            vol = float(row.get("volume", 0))
+            if vol <= 0:
+                continue
+            gamma = float(row.get("gamma", 0))
+            if gamma <= 0:
+                continue
+            opt_type = str(row.get("option_type", "")).lower()
+            contrib = gamma * vol * spot * 0.01
+            if opt_type == "call":
+                call_gex_v += contrib
+            elif opt_type == "put":
+                put_gex_v += contrib
+        total = call_gex_v + put_gex_v
+        if total == 0.0:
+            return 0.0, 0.0
+        net = call_gex_v - put_gex_v
+        return net, total
+
+    @staticmethod
+    def _volume_based_dex_bias(df_raw, spot):
+        """Volume-based DEX bias (call_vs_put) como fallback."""
+        if df_raw is None or df_raw.empty or spot == 0.0:
+            return 0.0, 0.0
+        call_dex_v = 0.0
+        put_dex_v = 0.0
+        for _, row in df_raw.iterrows():
+            vol = float(row.get("volume", 0))
+            if vol <= 0:
+                continue
+            delta = float(row.get("delta", 0))
+            if abs(delta) < 0.001:
+                continue
+            opt_type = str(row.get("option_type", "")).lower()
+            contrib = delta * vol * FlowCalculator.CONTRACT_MULT
+            if opt_type == "call":
+                call_dex_v += contrib
+            elif opt_type == "put":
+                put_dex_v += contrib  # delta é negativo → contrib negativo
+        total = call_dex_v + put_dex_v  # já líquido
+        return total, abs(call_dex_v) + abs(put_dex_v)
+
+    def _calc_imbalance_gexoflow(self, df_raw, spot):
+        """Volume-imbalance-based GEX flow."""
+        if df_raw is None or df_raw.empty or spot == 0.0:
+            return 0.0, 0.0
+        buy_gex = 0.0
+        sell_gex = 0.0
+        n_classified = 0
+        for _, row in df_raw.iterrows():
+            side = self._classify_stk_side(row)
+            if side == "NEUTRAL":
+                continue
+            n_classified += 1
+            vol = float(row.get("volume", 0))
+            if vol <= 0:
+                continue
+            gamma = float(row.get("gamma", 0))
+            gex_contrib = gamma * vol * spot * 0.01
+            if side == "BUY":
+                buy_gex += gex_contrib
+            else:
+                sell_gex += gex_contrib
+        total_gex = buy_gex + sell_gex
+        if total_gex == 0.0 or n_classified < 10:
+            # Fallback volume-based (call_vol vs put_vol) quando não há bid/ask
+            net_v, total_v = self._volume_based_gex_bias(df_raw, spot)
+            if total_v == 0.0:
+                return 0.0, 0.0
+            flow = (net_v / total_v) * abs(net_v) * self.GEXOFLOW_SCALE
+            log.debug("gexoflow: volume fallback net_v=%.2f flow=%.4f", net_v, flow)
+            return flow, flow
+        imbalance = (buy_gex - sell_gex) / total_gex
+        flow = imbalance * abs(total_gex) * self.GEXOFLOW_SCALE
+        return flow, flow
+
+    def _calc_imbalance_dexoflow(self, df_raw, spot):
+        """Volume-imbalance-based DEX flow."""
+        if df_raw is None or df_raw.empty or spot == 0.0:
+            return 0.0, 0.0
+        buy_dex = 0.0
+        sell_dex = 0.0
+        n_classified = 0
+        for _, row in df_raw.iterrows():
+            side = self._classify_stk_side(row)
+            if side == "NEUTRAL":
+                continue
+            n_classified += 1
+            vol = float(row.get("volume", 0))
+            if vol <= 0:
+                continue
+            delta = float(row.get("delta", 0))
+            dex_contrib = delta * vol * self.CONTRACT_MULT
+            if side == "BUY":
+                buy_dex += dex_contrib
+            else:
+                sell_dex += dex_contrib
+        total_dex = buy_dex + sell_dex
+        if total_dex == 0.0 or n_classified < 10:
+            # Fallback volume-based
+            net_v, abs_v = self._volume_based_dex_bias(df_raw, spot)
+            if abs_v == 0.0:
+                return 0.0, 0.0
+            flow = (net_v / abs_v) * abs(net_v) * self.DEXOFLOW_SCALE
+            log.debug("dexoflow: volume fallback net_v=%.2f flow=%.4f", net_v, flow)
+            return flow, flow
+        imbalance = (buy_dex - sell_dex) / total_dex
+        flow = imbalance * abs(total_dex) * self.DEXOFLOW_SCALE
+        return flow, flow
+
+    def _calc_imbalance_cvroflow(self, df_raw, spot):
+        """Volume-imbalance-based vanna flow (cvroflow).
+
+        Similar ao gexoflow mas usando vanna = phi(d1)*d2*sign
+        em vez de gamma. Requer cálculo BS por linha.
+        """
+        if df_raw is None or df_raw.empty or spot == 0.0:
+            return 0.0, 0.0
+        buy_vanna = 0.0
+        sell_vanna = 0.0
+        r = 0.05
+        n_classified = 0
+        for _, row in df_raw.iterrows():
+            side = self._classify_stk_side(row)
+            if side == "NEUTRAL":
+                continue
+            n_classified += 1
+            vol = float(row.get("volume", 0))
+            if vol <= 0:
+                continue
+            strike = float(row.get("strike", 0))
+            if strike <= 0:
+                continue
+            dte = float(row.get("dte", 0))
+            T = max(dte, 0.001) / 365.0
+            if T <= 0:
+                continue
+            iv = float(row.get("implied_volatility", 0.30))
+            if iv <= 0.0:
+                continue
+            opt_type = str(row.get("option_type", "")).lower()
+            # R3 (25/Jul): call=-1/put=+1 para que FLOW_SIGN=-1.0 produza
+            # call=+1/put=-1, alinhado com API GexBot (aaguiar10/gflows).
+            sign = -1.0 if opt_type == "call" else 1.0
+            try:
+                d1 = self._bs_d1(spot, strike, T, iv, r)
+                d2 = d1 - iv * math.sqrt(T)
+                phi_d1 = _norm_pdf(d1)
+                vanna_contrib = sign * phi_d1 * d2 * vol
+            except (ValueError, ZeroDivisionError, OverflowError):
+                continue
+            if side == "BUY":
+                buy_vanna += vanna_contrib
+            else:
+                sell_vanna += vanna_contrib
+        total_vanna = buy_vanna + sell_vanna
+        if total_vanna == 0.0 or n_classified < 10:
+            # Fallback volume-based: call_vanna vs put_vanna
+            call_vanna = 0.0
+            put_vanna = 0.0
+            for _, row in df_raw.iterrows():
+                vol = float(row.get("volume", 0))
+                if vol <= 0:
+                    continue
+                strike = float(row.get("strike", 0))
+                if strike <= 0:
+                    continue
+                dte = float(row.get("dte", 0))
+                T = max(dte, 0.001) / 365.0
+                if T <= 0:
+                    continue
+                iv = float(row.get("implied_volatility", 0.30))
+                if iv <= 0.0:
+                    continue
+                opt_type = str(row.get("option_type", "")).lower()
+                try:
+                    d1 = self._bs_d1(spot, strike, T, iv, r)
+                    d2 = d1 - iv * math.sqrt(T)
+                    phi_d1 = _norm_pdf(d1)
+                    contrib = phi_d1 * d2 * vol
+                except (ValueError, ZeroDivisionError, OverflowError):
+                    continue
+                if opt_type == "call":
+                    call_vanna += contrib  # sign = +1.0
+                elif opt_type == "put":
+                    put_vanna += contrib   # sign = -1.0 → subtrair
+            total_v = abs(call_vanna) + abs(put_vanna)
+            if total_v == 0.0:
+                return 0.0, 0.0
+            net_v = call_vanna - put_vanna
+            flow = (net_v / total_v) * abs(net_v) * self.GEXOFLOW_SCALE
+            log.debug("cvroflow: volume fallback net_v=%.2f flow=%.4f", net_v, flow)
+            return flow, flow
+        imbalance = (buy_vanna - sell_vanna) / total_vanna
+        flow = imbalance * abs(total_vanna) * self.GEXOFLOW_SCALE
+        return flow, flow
+
+
+
+
+def calc_second_order_greeks(df, spot, r=0.05):
+    """Calculate second-order Greeks: VEX (vanna) and charm.
+
+    VEX  = phi(d1) * d2   -- IV collapse sensitivity (per contract)
+    charm = -gamma * d2 / (2*T)  -- delta decay (per contract)  [Fix R5: 2*sqrt(T) -> 2*T]
+
+    Results are OI-weighted and split into 0DTE and all-DTE buckets.
+
+    Parameters
+    ----------
+    df : pd.DataFrame
+        Processed chain (output of prepare_chain).
+    spot : float
+        Current underlying price.
+    r : float
+        Risk-free rate.
+
+    Returns
+    -------
+    dict with keys:
+        zvanna : OI-weighted VEX sum for 0DTE options
+        zcharm : OI-weighted charm sum for 0DTE options
+        ovanna : OI-weighted VEX sum for all/remaining DTEs
+        ocharm : OI-weighted charm sum for all/remaining DTEs
+    """
+    if df is None or df.empty or spot <= 0.0:
+        return {"zvanna": 0.0, "zcharm": 0.0, "ovanna": 0.0, "ocharm": 0.0}
+
+    zvanna = 0.0
+    zcharm = 0.0
+    ovanna = 0.0
+    ocharm = 0.0
+
+    for _, row in df.iterrows():
+        strike = row.get("strike", 0.0)
+        dte = row.get("dte", 0)
+        T = max(dte, 0.001) / 365.0
+        is_z = dte <= 0
+
+        for side, sign, iv_col, oi_col, gamma_col in [
+            ("call",  1.0, "call_iv", "call_oi", "call_gamma"),
+            ("put",  -1.0, "put_iv",  "put_oi", "put_gamma"),
+        ]:
+            iv = row.get(iv_col, 0.0)
+            oi = row.get(oi_col, 0.0)
+            gamma_val = row.get(gamma_col, 0.0)
+            if iv <= 0.0 or oi <= 0.0 or strike <= 0.0 or T <= 0:
+                continue
+
+            try:
+                d1 = (
+                    math.log(spot / strike)
+                    + (r + 0.5 * iv * iv) * T
+                ) / (iv * math.sqrt(T))
+                d2 = d1 - iv * math.sqrt(T)
+                phi_d1 = _norm_pdf(d1)
+            except (ValueError, ZeroDivisionError):
+                continue
+
+            # --- VEX (vanna) — alinhado com API GexBot (call=+1.0, put=-1.0) ---
+            # R3 (25/Jul): invertido do fix 24/Jul. Alinhado com FlowCalculator
+            # e build_greeks_strikes (call=+1/put=-1).
+            # REF: aaguiar10/gflows: call_vex - put_vex = phi*d2*(call_oi - put_oi)
+            vex = sign * phi_d1 * d2 * oi
+
+            # --- charm (use absolute gamma for consistent per-contract sign)
+            # Fix R5 (25/Jul, branch calibration/v4): denominador 2*sqrt(T) -> 2*T.
+            # BS-padrão expressa charm via gamma como -gamma*d2*oi/(2*T) (nao 2*sqrt(T)).
+            # Antes: divisao por 2*sqrt(T) inflava enormemente para 0DTE (T->0 explode),
+            # produzindo zcharm ~8400 vs API [-89,+12] — divergencia ~766x.
+            # Validacao empirica em 24/Jul (tools/regressao_por_campo.py) + research
+            # industria (SpotGamma convention)/Mathieu确认 BS charm delta-decay = -gamma*d2/(2T).
+            gamma_abs = abs(gamma_val)
+            charm = -gamma_abs * d2 * oi / (2.0 * T)
+
+            if is_z:
+                zvanna += vex
+                zcharm += charm
+            else:
+                ovanna += vex
+                ocharm += charm
+
+    return {
+        "zvanna": zvanna,
+        "zcharm": zcharm,
+        "ovanna": ovanna,
+        "ocharm": ocharm,
+    }
+
+
+
+
+def build_chain_strikes(df, spot, period, chain_type, ticker="SPX"):
+    """Build per-strike array of GEX/DEX values, mimicking GexBot format.
+
+    Parameters
+    ----------
+    df : pd.DataFrame
+        Processed chain.
+    spot : float
+        Underlying price.
+    period : str
+        Label such as '0dte', 'overnight', 'weekly', 'monthly'.
+    chain_type : str
+        Label such as 'weekly', 'monthly', 'quarterly'.
+    ticker : str
+        Ticker symbol (default 'SPX').
+
+    Returns
+    -------
+    dict with keys:
+        id, timestamp, ticker, chain_type, period, spot, zero_gamma, strikes_json
+    """
+    _now_ts = str(int(time.time()))
+    empty_out = {
+        "id": str(_next_id()),
+        "timestamp": _now_ts,
+        "ticker": ticker,
+        "chain_type": chain_type,
+        "period": period,
+        "spot": spot,
+        "zero_gamma": 0.0,
+        "strikes_json": [],
+    }
+    if df is None or df.empty or spot <= 0.0:
+        return empty_out
+
+    grouped = df.groupby("strike", as_index=False).agg({
+        "call_gamma": "sum",
+        "put_gamma": "sum",
+        "call_delta": "sum",
+        "put_delta": "sum",
+        "call_oi": "sum",
+        "put_oi": "sum",
+        "call_vol": "sum",
+        "put_vol": "sum",
+    })
+
+    # --- GEX by OI ---
+    grouped["call_gex"] = grouped["call_gamma"] * grouped["call_oi"] * spot * 0.01
+    grouped["put_gex"] = grouped["put_gamma"] * grouped["put_oi"] * spot * 0.01
+    grouped["net_gex_oi"] = grouped["call_gex"] - grouped["put_gex"]  # dealer perspective: long gamma = call - put
+
+    # --- GEX by volume ---
+    grouped["call_gex_v"] = (
+        grouped["call_gamma"] * grouped["call_vol"] * spot * 0.01
+    )
+    grouped["put_gex_v"] = (
+        grouped["put_gamma"] * grouped["put_vol"] * spot * 0.01
+    )
+    grouped["net_gex_vol"] = grouped["call_gex_v"] - grouped["put_gex_v"]  # dealer perspective
+
+    # --- DEX ---
+    grouped["call_dex"] = grouped["call_delta"] * grouped["call_oi"]
+    grouped["put_dex"] = grouped["put_delta"] * grouped["put_oi"]
+    grouped["net_dex"] = grouped["call_dex"] + grouped["put_dex"]
+
+    grouped.sort_values("strike", inplace=True)
+
+    # ── zero_gamma (usando chain COMPLETA, sem filtro de output) ─────────
+    # A API original computa zero_gamma sobre a chain inteira (mais estável)
+    # e depois FILTRA os strikes de OUTPUT para ±2%. A ordem importa.
+    grouped["cum_vol"] = grouped["net_gex_vol"].cumsum()
+    zg, zg_crossed = _zero_cross_x(
+        grouped["strike"].values, grouped["cum_vol"].values
+    )
+    zero_gamma = zg if zg_crossed else (zg if zg > 0 else spot * 0.95)
+    if spot > 0 and zero_gamma > 0 and abs(zero_gamma - spot) / spot > 0.03:
+        zero_gamma = spot
+
+    # BUG 6: state/zero retorna zero_gamma=0 (igual à API original)
+    # REF: captura pareada orig_112554.json — state/zero tem zero_gamma=0.0
+    if chain_type == "state" and period == "zero":
+        zero_gamma = 0.0
+
+    # ── Filtro de strikes ±2% do spot para o OUTPUT ──────────────────────
+    # BUG 1: a API original serve ~127 strikes em ±2% do spot.
+    # Sem este filtro, emitimos a chain toda (~530 strikes) e o ladder
+    # fica visualmente disperso (range ±65% vs ±2%).
+    # REF: captura pareada — orig chain_strikes range 27858-28978 (±2%).
+    # Este filtro NÃO afeta o zero_gamma (computado antes).
+    _spot_band = spot * 0.02
+    grouped = grouped[
+        (grouped["strike"] >= spot - _spot_band) &
+        (grouped["strike"] <= spot + _spot_band)
+    ].copy()
+
+    strikes_arr = []
+    for _, r in grouped.iterrows():
+        # FORMATO DA API ORIGINAL (confirmado via captures 22/Jul):
+        #   [strike, net_gex_vol, net_gex_oi, [call_gex, put_gex, ...]]
+        #   entry[1] = net_gex_vol, entry[2] = net_gex_oi
+        # ── SINT32 scale (BUG 3): valores raw são dólar bruto, dividir
+        # pela escala sint32 antes de emitir. A normalização [-200,200]
+        # do inner[0] só funciona se os valores tiverem magnitude razoável.
+        _g_scale = SINT32_GEX_SCALE_QQQ
+        _d_scale = SINT32_DEX_SCALE_QQQ
+        _call_gex_s = float(r["call_gex"]) / _g_scale
+        _put_gex_s  = float(r["put_gex"])  / _g_scale
+        _call_dex_s = float(r["call_dex"]) / _d_scale
+        _put_dex_s  = float(r["put_dex"])  / _d_scale
+        _net_dex_s  = _call_dex_s + _put_dex_s
+        _net_gex_vol_s = float(r["net_gex_vol"]) / _g_scale
+        _net_gex_oi_s  = float(r["net_gex_oi"])  / _g_scale
+
+        strikes_arr.append([
+            float(r["strike"]),                                    # [0] strike
+            _net_gex_vol_s,                                        # [1] net_gex_vol (volume-based)
+            _net_gex_oi_s,                                         # [2] net_gex_oi (OI-based)
+            [
+                _call_gex_s - _put_gex_s,                          # [3][0] NetValue NT ladder: negativo=puts
+                _call_gex_s,                                       # [3][1] call_gex OI-based (scaled)
+                _put_gex_s,                                        # [3][2] put_gex OI-based (scaled)
+                _call_dex_s,                                       # [3][3] call_dex (scaled)
+                _put_dex_s,                                        # [3][4] put_dex (scaled)
+                _net_dex_s,                                        # [3][5] net_dex (scaled)
+            ],
+        ])
+
+    # Normalizar inner[0] (NetValue no NT) para escala de pixels do ladder.
+    # barLen = |NetValue| * 0.01 * widthPct, com widthPct default=100 → barLen = |NetValue|
+    # API original mandava NetValue em ~[-200, 200] pixels.
+    if strikes_arr:
+        _max_abs = max(abs(e[3][0]) for e in strikes_arr)
+        if _max_abs > 0:
+            _norm = 200.0 / _max_abs
+            for e in strikes_arr:
+                e[3][0] = e[3][0] * _norm
+
+    log.info(
+        "build_chain_strikes(%s, %s): %d strikes, zero_gamma=%.1f",
+        ticker, period, len(strikes_arr), zero_gamma,
+    )
+
+    # Extrair major_* e sum_* para compatibilidade com NT
+    # APÓS swap entry[1]/entry[2]: s[1]=net_gex_vol, s[2]=net_gex_oi
+    _s_arr = strikes_arr or []
+    # FIX: quando volume CBOE está zerado, net_gex_vol = 0 para todos strikes →
+    # max e min retornam mesmo strike (primeiro da lista = 204.78).
+    # Detectar e fallback para OI-based quando volume é zero.
+    _vol_vals = [s[1] for s in _s_arr]
+    _all_vol_zero = all(abs(v) < 1e-9 for v in _vol_vals)
+    if _all_vol_zero:
+        # volume zerado → usar OI-based como fallback
+        _mpos_vol = max(_s_arr, key=lambda s: s[2])[0] if _s_arr else 0.0
+        _mneg_vol = min(_s_arr, key=lambda s: s[2])[0] if _s_arr else 0.0
+    else:
+        _mpos_vol = max(_s_arr, key=lambda s: s[1])[0] if _s_arr else 0.0
+        _mneg_vol = min(_s_arr, key=lambda s: s[1])[0] if _s_arr else 0.0
+    _mpos_oi  = max(_s_arr, key=lambda s: s[2])[0] if _s_arr else 0.0
+    _mneg_oi  = min(_s_arr, key=lambda s: s[2])[0] if _s_arr else 0.0
+    _sum_vol  = sum(s[1] for s in _s_arr)
+    _sum_oi   = sum(s[2] for s in _s_arr)
+
+    _dt_str = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+    _date_str = datetime.now().strftime("%Y-%m-%d")
+    return {
+        "id": int(_next_id()),
+        "timestamp": int(time.time()),
+        "datetime": _dt_str,
+        "date": _date_str,
+        "ticker": ticker,
+        "chain_type": chain_type,
+        "period": period,
+        "spot": spot,
+        "zero_gamma": zero_gamma,
+        "major_pos_vol": _mpos_vol,
+        "major_neg_vol": _mneg_vol,
+        "major_pos_oi": _mpos_oi,
+        "major_neg_oi": _mneg_oi,
+        "sum_gex_vol": _sum_vol,
+        "sum_gex_oi": _sum_oi,
+        "strikes_json": strikes_arr,
+    }
+
+
+
+
+def build_greeks_strikes(df, spot, greek_type, period, ticker="SPX", r=0.05):
+    """Build per-strike array for a specific Greek type, finding major levels.
+
+    CRITICAL: major_positive and major_negative are **STRIKES** (not greek values).
+
+    Parameters
+    ----------
+    df : pd.DataFrame
+        Processed chain.
+    spot : float
+        Underlying price.
+    greek_type : str
+        One of 'gamma', 'delta', 'vanna', 'charm'.
+    period : str
+        Label such as '0dte', 'overnight', 'weekly'.
+    ticker : str
+        Ticker symbol (default 'SPX').
+    r : float
+        Risk-free rate (only used for vanna/charm).
+
+    Returns
+    -------
+    dict with keys:
+        id, timestamp, ticker, greek_type, period, spot,
+        major_positive (strike), major_negative (strike),
+        major_positive_value, major_negative_value,
+        major_long_gamma (strike of max call_gamma),
+        major_short_gamma (strike of min put_gamma),
+        strikes_json
+    """
+    _now_ts = str(int(time.time()))
+    empty_out = {
+        "id": str(_next_id()),
+        "timestamp": _now_ts,
+        "ticker": ticker,
+        "greek_type": greek_type,
+        "period": period,
+        "spot": spot,
+        "major_positive": 0.0,
+        "major_negative": 0.0,
+        "major_positive_value": 0.0,
+        "major_negative_value": 0.0,
+        "major_long_gamma": 0.0,
+        "major_short_gamma": 0.0,
+        "strikes_json": [],
+    }
+    if df is None or df.empty or spot <= 0.0:
+        return empty_out
+
+    grouped = df.groupby("strike", as_index=False).agg({
+        "call_gamma": "sum",
+        "put_gamma": "sum",
+        "call_delta": "sum",
+        "put_delta": "sum",
+        "call_oi": "sum",
+        "put_oi": "sum",
+        "call_vol": "sum",
+        "put_vol": "sum",
+        "call_iv": "mean",
+        "put_iv": "mean",
+        "dte": "mean",
+    })
+
+    greek_type = greek_type.lower()
+    rows_out = []
+    major_positive = 0.0
+    major_negative = 0.0
+    major_pos_val = -float("inf")
+    major_neg_val = float("inf")
+
+    # Pre-compute gamma-based majors (always, regardless of greek_type)
+    grouped["call_gamma_oi"] = grouped["call_gamma"] * grouped["call_oi"]
+    grouped["put_gamma_oi"] = grouped["put_gamma"] * grouped["put_oi"]
+
+    if not grouped["call_gamma_oi"].isna().all():
+        major_long_gamma = float(
+            grouped.loc[grouped["call_gamma_oi"].idxmax(), "strike"]
+        )
+    else:
+        major_long_gamma = 0.0
+
+    if not grouped["put_gamma_oi"].isna().all():
+        major_short_gamma = float(
+            grouped.loc[grouped["put_gamma_oi"].idxmin(), "strike"]
+        )
+    else:
+        major_short_gamma = 0.0
+
+    for _, row in grouped.iterrows():
+        strike = float(row["strike"])
+        dte = row.get("dte", 0)
+        T = max(dte, 0.001) / 365.0
+
+        if greek_type == "gamma":
+            # Dealer perspective: long gamma = call - put
+            # spot*0.01 adicionado para alinhar escala com chain_strikes net_gex_oi
+            call_val = row["call_gamma"] * row["call_oi"] * spot * 0.01
+            put_val = row["put_gamma"] * row["put_oi"] * spot * 0.01
+            net_val = call_val - put_val
+
+        elif greek_type == "delta":
+            call_val = row["call_delta"] * row["call_oi"]
+            put_val = row["put_delta"] * row["put_oi"]
+            net_val = call_val + put_val
+
+        elif greek_type == "vanna":
+            call_val = 0.0
+            put_val = 0.0
+            net_val = 0.0
+            # R3 (25/Jul, branch calibration/v4): sinal invertido para alinhar com API.
+            # Evidencia: P2 (test_sinal.py, 366 captures 24/Jul) mostrou ovanna com
+            # sp_invertido=0.79 vs sp_dir=0.21 — convencao oposta ao API GexBot.
+            # Research: aaguiar10/gflows usa call_vex - put_vex (subtraindo puts);
+            # nossa formula antiga (call=-1/put=+1) dava -(call_vex - put_vex).
+            # REF: _sign_test_2026-07-24.json, sessao-25jul2026-calibracao.md
+            for side, sign, iv_col, oi_col in [
+                ("call",  1.0, "call_iv", "call_oi"),
+                ("put",  -1.0, "put_iv",  "put_oi"),
+            ]:
+                iv = row.get(iv_col, 0.0)
+                oi = row.get(oi_col, 0.0)
+                if iv > 0.0 and oi > 0.0 and T > 0:
+                    try:
+                        d1 = (
+                            math.log(spot / strike)
+                            + (r + 0.5 * iv * iv) * T
+                        ) / (iv * math.sqrt(T))
+                        d2 = d1 - iv * math.sqrt(T)
+                        phi_d1 = _norm_pdf(d1)
+                        contrib = sign * phi_d1 * d2 * oi
+                        net_val += contrib
+                        if side == "call":
+                            call_val = contrib
+                        else:
+                            put_val = contrib
+                    except (ValueError, ZeroDivisionError):
+                        pass
+
+        elif greek_type == "charm":
+            call_val = 0.0
+            put_val = 0.0
+            net_val = 0.0
+            for side, iv_col, oi_col, gamma_col in [
+                ("call", "call_iv", "call_oi", "call_gamma"),
+                ("put", "put_iv", "put_oi", "put_gamma"),
+            ]:
+                iv = row.get(iv_col, 0.0)
+                oi = row.get(oi_col, 0.0)
+                gamma_abs = abs(row.get(gamma_col, 0.0))
+                if iv > 0.0 and oi > 0.0 and T > 0 and gamma_abs > 0.0:
+                    try:
+                        d1 = (
+                            math.log(spot / strike)
+                            + (r + 0.5 * iv * iv) * T
+                        ) / (iv * math.sqrt(T))
+                        d2 = d1 - iv * math.sqrt(T)
+                        # Fix R5 (25/Jul, branch calibration/v4): 2*sqrt(T) -> 2*T (BS-padrão charm via gamma).
+                        contrib = -gamma_abs * d2 * oi / (2.0 * T)
+                        net_val += contrib
+                        if side == "call":
+                            call_val = contrib
+                        else:
+                            put_val = contrib
+                    except (ValueError, ZeroDivisionError):
+                        pass
+        else:
+            net_val = 0.0
+            call_val = 0.0
+            put_val = 0.0
+
+        rows_out.append([strike, call_val, put_val, net_val, [0, 0, 0], 0, None])
+
+        if net_val > major_pos_val:
+            major_pos_val = net_val
+            major_positive = strike
+        if net_val < major_neg_val:
+            major_neg_val = net_val
+            major_negative = strike
+
+    if major_pos_val == -float("inf"):
+        major_pos_val = 0.0
+    if major_neg_val == float("inf"):
+        major_neg_val = 0.0
+
+    # Normalizar NetValue (index 3) para escala de pixels do NT ladder
+    if rows_out:
+        _max_abs = max(abs(e[3]) for e in rows_out)
+        if _max_abs > 0:
+            _norm = 200.0 / _max_abs
+            for e in rows_out:
+                e[3] = e[3] * _norm
+
+    log.info(
+        "build_greeks_strikes(%s, %s): major_pos=%.1f (val=%.2e) "
+        "major_neg=%.1f (val=%.2e)",
+        greek_type, period, major_positive, major_pos_val,
+        major_negative, major_neg_val,
+    )
+
+    _dt_str = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+    _date_str = datetime.now().strftime("%Y-%m-%d")
+    return {
+        "id": int(_next_id()),
+        "timestamp": int(time.time()),
+        "datetime": _dt_str,
+        "date": _date_str,
+        "ticker": ticker,
+        "greek_type": greek_type,
+        "period": period,
+        "spot": spot,
+        "major_positive": major_positive,
+        "major_negative": major_negative,
+        "major_positive_value": major_pos_val,
+        "major_negative_value": major_neg_val,
+        "major_long_gamma": major_long_gamma,
+        "major_short_gamma": major_short_gamma,
+        "strikes_json": rows_out,
+    }
+
+
+
+
+
+def _empty_result() -> dict:
+    """Retorna dict vazio canônico com todos os campos zerados."""
+    return {
+        "timestamp": 0, "datetime": "", "date": "", "ticker": "", "spot": 0.0,
+        "z_mlgamma": 0.0, "z_msgamma": 0.0,
+        "o_mlgamma": 0.0, "o_msgamma": 0.0,
+        "zero_mcall": 0.0, "zero_mput": 0.0,
+        "one_mcall": 0.0, "one_mput": 0.0,
+        "zgr": 0.0, "ogr": 0.0, "zcvr": 0.0, "ocvr": 0.0,
+        "dexoflow": 0.0, "one_dexoflow": 0.0,
+        "gexoflow": 0.0, "one_gexoflow": 0.0,
+        "cvroflow": 0.0, "one_cvroflow": 0.0,
+        "zero_gamma": 0.0,
+        "mpos_vol": 0.0, "mpos_oi": 0.0, "mneg_vol": 0.0, "mneg_oi": 0.0,
+        "net_gex_vol": 0.0,
+        "state_zero_gamma": 0.0, "state_mpos_vol": 0.0,
+        "state_mneg_vol": 0.0, "state_net_gex_vol": 0.0,
+        "agg_dex": 0.0, "agg_call_dex": 0.0, "agg_put_dex": 0.0,
+        "one_agg_dex": 0.0, "one_agg_call_dex": 0.0, "one_agg_put_dex": 0.0,
+        "net_dex": 0.0, "net_call_dex": 0.0, "net_put_dex": 0.0,
+        "one_net_dex": 0.0, "one_net_call_dex": 0.0, "one_net_put_dex": 0.0,
+        "min_dte": 0, "sec_min_dte": 0,
+        "zvanna": 0.0, "ovanna": 0.0, "zcharm": 0.0, "ocharm": 0.0,
+        "call_wall_oi": 0.0, "put_wall_oi": 0.0,
+        "call_wall_vol": 0.0, "put_wall_vol": 0.0,
+        "net_gex": 0.0,
+        "gamma_flip_estrutural": 0.0, "delta_flip_oi": 0.0,
+        "gamma_flip_dinamico": 0.0, "vol_trigger": 0.0, "vol_attack": 0.0,
+        "gex_call_max": 0.0, "gex_put_max": 0.0,
+        "gamma_pos_oi": 0.0, "gamma_neg_oi": 0.0,
+        "gamma_pos_vol": 0.0, "gamma_neg_vol": 0.0,
+        "delta_pos_oi": 0.0, "delta_neg_oi": 0.0,
+        "delta_pos_vol": 0.0, "delta_neg_vol": 0.0,
+    }
+
+
+_next_id_counter: int = 0
+
+
+def _next_id() -> int:
+    """Gera IDs únicos incrementais para records do dataset."""
+    global _next_id_counter
+    _next_id_counter += 1
+    return _next_id_counter
+
+
+# ===========================================================================
+# CAMADA 4 — ESCALA NQ (reaproveitado)
+# ===========================================================================
+
+
+def get_nq_spot_from_yfinance() -> float | None:
+    """Tenta obter o spot do futuro NQ via Yahoo Finance.
+
+    Retorna float ou None se falhar.
+    Usa fast_info.last_price (intraday, ~10min delay) ou history(period='1d').
+    """
+    try:
+        import yfinance as yf
+        nq = yf.Ticker("NQ=F")
+        info = nq.fast_info
+        spot = getattr(info, "last_price", None)
+        if spot is not None and 15000 < float(spot) < 50000:
+            log.info("get_nq_spot: yfinance NQ=F = %.2f", float(spot))
+            return float(spot)
+        # Fallback: history
+        hist = nq.history(period="1d", interval="1m")
+        if not hist.empty:
+            spot = float(hist["Close"].iloc[-1])
+            if 15000 < spot < 50000:
+                log.info("get_nq_spot: yfinance history = %.2f", spot)
+                return spot
+    except Exception as exc:
+        log.debug("get_nq_spot: yfinance falhou (%s)", exc)
+    return None
+
+
+def get_nq_spot_from_bridge() -> float | None:
+    """Tenta obter o spot NQ via NT Bridge (tv_spot.json ou chart_data.json).
+
+    Retorna float ou None se falhar.
+    """
+    # 1. tv_spot.json (NT bridge legado)
+    for path in (r"D:\SPECT\RTI-Local\tv_spot.json",):
+        try:
+            with open(path) as f:
+                data = json.load(f)
+            spot = float(data.get("spot", 0))
+            ts = data.get("timestamp", 0)
+            age = time.time() - ts if ts else 9999
+            if 15000 < spot < 50000 and age < 3600:  # até 1h de idade
+                log.info("get_nq_spot: bridge tv_spot.json = %.2f (age=%ds)", spot, int(age))
+                return spot
+        except Exception as exc:
+            log.debug("get_nq_spot: %s (%s)", path, exc)
+
+    # 2. chart_data.json (NTDataExporter)
+    try:
+        with open(r"D:\SPECT\nt-data\chart_data.json") as f:
+            raw = f.read().strip()
+        if raw:
+            data = json.loads(raw)
+            spot = float(data.get("currentPrice", {}).get("last", 0))
+            if 15000 < spot < 50000:
+                log.info("get_nq_spot: NTDataExporter = %.2f", spot)
+                return spot
+    except Exception as exc:
+        log.debug("get_nq_spot: chart_data.json (%s)", exc)
+
+    return None
+
+
+def get_nq_spot(spot_qqq: float | None = None) -> tuple[float, float]:
+    """Obtém o spot NQ real e calcula o ratio dinâmico QQQ→NQ.
+
+    Prioridade:
+        1. yfinance NQ=F (fast_info ou history)
+        2. Cache do último valor conhecido (válido por 120s)
+        3. NT Bridge (tv_spot.json / NTDataExporter)
+        4. Fallback: ratio fixo RATIO_NDX_QQQ_FALLBACK (41.155)
+
+    Returns:
+        (ratio, nq_spot): ratio para scaling, spot NQ em pontos.
+    """
+    global _nq_spot_cache, _nq_spot_cache_ts, RATIO_NDX_QQQ_FALLBACK
+    global _ratio_daily_date, _ratio_daily_value
+    now = time.time()
+
+    # Tentar yfinance primeiro (fonte primária)
+    nq_spot = get_nq_spot_from_yfinance()
+
+    if nq_spot is not None:
+        # Atualizar cache
+        _nq_spot_cache = nq_spot
+        _nq_spot_cache_ts = now
+    else:
+        # yfinance falhou → tentar cache (válido por 120s)
+        if _nq_spot_cache is not None and (now - _nq_spot_cache_ts) < 120:
+            nq_spot = _nq_spot_cache
+            log.info("get_nq_spot: usando cache = %.2f (age=%ds)",
+                     nq_spot, int(now - _nq_spot_cache_ts))
+        else:
+            # Sem cache → tentar bridge
+            nq_spot = get_nq_spot_from_bridge()
+            if nq_spot is not None:
+                _nq_spot_cache = nq_spot
+                _nq_spot_cache_ts = now
+
+    # ── Ratio CONGELADO por dia de pregão ──────────────────────────────────
+    # Fix 24/Jul: o ratio QQQ→NQ é fixado na primeira leitura válida de cada
+    # dia e não muda até o dia seguinte. Replica o comportamento real dos
+    # indicadores NT8: PriceMul é ajustado MANUALMENTE uma vez por dia,
+    # não recalculado a cada ciclo de 60s.
+    # REF: SPEC.md §6.2, ATUALIZACOES/CHANGELOG-correcoes-23jul (1).md item 0
+    today = time.strftime("%Y-%m-%d")
+    if _ratio_daily_date != today:
+        # Primeira leitura válida do dia — fixa o ratio para o resto do pregão
+        if nq_spot is not None and spot_qqq is not None and spot_qqq > 100:
+            _ratio_daily_value = nq_spot / spot_qqq
+            _ratio_daily_date = today
+            # REGRA RATIO-1: NUNCA reatribuir RATIO_NDX_QQQ_FALLBACK automaticamente.
+            # O usuário define o valor inicial (código ou --ratio) e o servidor
+            # usa _ratio_daily_value como override do dia sem modificar a constante.
+            log.info(
+                "get_nq_spot: ratio do dia FIXADO = %.4f (NQ=%.0f / QQQ=%.2f, data=%s)",
+                _ratio_daily_value, nq_spot, spot_qqq, today,
+            )
+        else:
+            # Sem leitura válida ainda hoje → usa fallback conhecido
+            _ratio_daily_value = RATIO_NDX_QQQ_FALLBACK
+            log.warning(
+                "get_nq_spot: sem leitura válida para fixar o ratio do dia — "
+                "usando fallback conhecido = %.4f",
+                _ratio_daily_value,
+            )
+
+    ratio = _ratio_daily_value if _ratio_daily_value is not None else RATIO_NDX_QQQ_FALLBACK
+
+    if nq_spot is None or nq_spot <= 0:
+        nq_spot = (spot_qqq or 1) * ratio
+        log.info("get_nq_spot: spot NQ indisponível — derivado do ratio do dia = %.4f", ratio)
+
+    return ratio, float(nq_spot)
+
+
+def scale_levels_to_nq(levels_qqq: dict, spot_qqq: float, ratio: float) -> dict:
+    """Escala campos de preço do QQQ para a escala NQ Rithmic.
+
+    Retorna NOVO dict — nunca modifica o original.
+    """
+    PRICE_FIELDS = {
+        "zero_gamma", "z_mlgamma", "z_msgamma", "o_mlgamma", "o_msgamma",
+        "zero_mcall", "zero_mput", "one_mcall", "one_mput",
+        "mpos_vol", "mneg_vol", "mpos_oi", "mneg_oi",
+        "call_wall_vol", "put_wall_vol", "call_wall_oi", "put_wall_oi",
+        "gamma_flip_dinamico", "vol_trigger", "vol_attack",
+        "gex_call_max", "gex_put_max",
+        "gamma_pos_oi", "gamma_neg_oi", "gamma_pos_vol", "gamma_neg_vol",
+        "delta_pos_oi", "delta_neg_oi", "delta_pos_vol", "delta_neg_vol",
+    }
+
+    out = dict(levels_qqq)
+    for field in PRICE_FIELDS:
+        if field in out and out[field]:
+            out[field] = float(out[field]) * ratio
+
+    out["state_zero_gamma"]  = out.get("zero_gamma", 0.0)
+    out["state_mpos_vol"]    = out.get("mpos_vol",   0.0)
+    out["state_mneg_vol"]    = out.get("mneg_vol",   0.0)
+    out["state_net_gex_vol"] = out.get("net_gex_vol", 0.0)
+
+    return out
+
+
+def _scale_chain_strikes_nq(cs: dict, ratio: float, spot_nq: float | None = None) -> dict:
+    """Escala strikes E valores de chain_strikes de uma chain base para NQ.
+
+    Conforme projeto (cboe-server-v2.md):
+        GEX values (net_gex_oi, net_gex_vol, call_gex, put_gex): × ratio
+        DEX values (call_dex, put_dex, net_dex): × 0.2 × ratio
+        Strikes/prices: × ratio
+
+    Args:
+        cs: Dict retornado por build_chain_strikes.
+        ratio: Fator de escala (QQQ→NQ ≈41, NDX→NQ ≈1.006).
+        spot_nq: Spot NQ (não usado atualmente, preservado para compatibilidade).
+
+    Returns:
+        Novo dict com strikes e valores escalados para NQ.
+    """
+    GEX_RATIO = ratio
+    DEX_RATIO = 0.2 * ratio
+
+    out = dict(cs)
+    if "strikes_json" in out and isinstance(out["strikes_json"], list):
+        scaled = []
+        for entry in out["strikes_json"]:
+            # entry = [strike, net_gex_vol, net_gex_oi,
+            #          [NetValue, call_gex, put_gex, call_dex, put_dex, net_dex]]
+            # CONFIRMADO via captures: entry[1]=net_gex_vol, entry[2]=net_gex_oi
+            strike      = float(entry[0]) * ratio
+            net_gex_vol = float(entry[1]) * GEX_RATIO
+            net_gex_oi  = float(entry[2]) * GEX_RATIO
+            inner      = list(entry[3])  # [NetValue, call_gex, put_gex, call_dex, put_dex, net_dex]
+            # inner[0] = NetValue do ladder — já normalizado p/ pixels [-200,200], NÃO escalar
+            inner[1]   = float(inner[1]) * GEX_RATIO    # call_gex
+            inner[2]   = float(inner[2]) * GEX_RATIO    # put_gex
+            inner[3]   = float(inner[3]) * DEX_RATIO    # call_dex
+            inner[4]   = float(inner[4]) * DEX_RATIO    # put_dex
+            inner[5]   = float(inner[5]) * DEX_RATIO    # net_dex
+            scaled.append([strike, net_gex_vol, net_gex_oi, inner])
+        out["strikes_json"] = scaled
+    out["spot"] = float(out.get("spot", 0)) * ratio
+    out["zero_gamma"] = float(out.get("zero_gamma", 0)) * ratio
+    # Escalar campos major_* e sum_* (strikes → ×ratio, valores → ×GEX_RATIO)
+    for _field in ("major_pos_vol", "major_neg_vol", "major_pos_oi", "major_neg_oi"):
+        if _field in out and out[_field]:
+            out[_field] = float(out[_field]) * ratio
+    for _field in ("sum_gex_vol", "sum_gex_oi"):
+        if _field in out and out[_field]:
+            out[_field] = float(out[_field]) * GEX_RATIO
+    return out
+
+
+def _scale_greeks_strikes_nq(gs: dict, ratio: float, spot_nq: float | None = None) -> dict:
+    """Escala strikes E valores de greeks_strikes do QQQ para escala NQ,
+    com interpolação linear para aumentar densidade do ladder.
+
+    Todos os greek values (gamma, delta, vanna, charm): × ratio
+    Todos os strikes/prices: × ratio
+
+    Args:
+        gs: Dict retornado por build_greeks_strikes (QQQ).
+        ratio: Fator de escala QQQ→NQ.
+        spot_nq: Spot NQ para limitar range de interpolação (±5%).
+
+    Returns:
+        Novo dict com strikes e valores escalados para NQ.
+    """
+    out = dict(gs)
+    out["major_positive"] = float(out.get("major_positive", 0)) * ratio
+    out["major_negative"] = float(out.get("major_negative", 0)) * ratio
+    out["major_positive_value"] = float(out.get("major_positive_value", 0)) * ratio
+    out["major_negative_value"] = float(out.get("major_negative_value", 0)) * ratio
+    out["major_long_gamma"] = float(out.get("major_long_gamma", 0)) * ratio
+    out["major_short_gamma"] = float(out.get("major_short_gamma", 0)) * ratio
+    out["spot"] = float(out.get("spot", 0)) * ratio
+    if "strikes_json" in out and isinstance(out["strikes_json"], list):
+        scaled = []
+        for entry in out["strikes_json"]:
+            # entry = [strike, call_val, put_val, netVal, [0,0,0], extra, None]
+            # NT: strike=parts[0], Value1=parts[1]=call_val, Value2=parts[2]=put_val, NetValue=parts[3]=netVal
+            strike   = float(entry[0]) * ratio
+            call_val = float(entry[1]) * ratio
+            put_val  = float(entry[2]) * ratio
+            # entry[3] = netVal (NetValue) — já normalizado p/ pixels, NÃO escalar
+            scaled.append([strike, call_val, put_val, entry[3], entry[4], entry[5] if len(entry) > 5 else 0, entry[6] if len(entry) > 6 else None])
+        out["strikes_json"] = scaled
+    return out
+
+
+# ===========================================================================
+# CAMADA 5 — VALIDAÇÃO (reaproveitado)
+# ===========================================================================
+
+
+def validate_output(ticker_id: str, levels: dict, spot_out: float) -> list[str]:
+    """Valida níveis calculados. Retorna lista de warnings (nunca lança exceção)."""
+    warnings: list[str] = []
+
+    if ticker_id == "NQ_NDX":
+        if not (14_000 <= spot_out <= 28_000):
+            warnings.append(
+                f"[{ticker_id}] spot_out={spot_out:.2f} fora do range 14000-28000 (NDX)"
+            )
+        if levels.get("o_mlgamma") and levels.get("z_mlgamma"):
+            if abs(float(levels["o_mlgamma"]) - float(levels["z_mlgamma"])) < 1e-6:
+                warnings.append(
+                    f"[{ticker_id}] o_mlgamma == z_mlgamma={levels['z_mlgamma']:.2f}"
+                )
+
+    zero_gamma = float(levels.get("zero_gamma", 0) or 0)
+    if spot_out > 0 and zero_gamma > 0:
+        pct = abs(zero_gamma - spot_out) / spot_out
+        if pct > 0.08:
+            warnings.append(
+                f"[{ticker_id}] zero_gamma={zero_gamma:.2f} fora de ±8% "
+                f"do spot_out={spot_out:.2f} (desvio={pct:.1%})"
+            )
+
+    zgr = float(levels.get("zgr", 0) or 0)
+    if abs(zgr) > 5_000:
+        warnings.append(f"[{ticker_id}] |zgr|={abs(zgr):.1f} > 5000")
+
+    zcvr = float(levels.get("zcvr", 0) or 0)
+    if abs(zcvr) > 20_000:
+        warnings.append(f"[{ticker_id}] |zcvr|={abs(zcvr):.1f} > 20000")
+
+    gexoflow = float(levels.get("gexoflow", 0) or 0)
+    if abs(gexoflow) > 500:
+        warnings.append(f"[{ticker_id}] |gexoflow|={abs(gexoflow):.1f} > 500")
+
+    for w in warnings:
+        log.warning("validate_output: %s", w)
+
+    return warnings
+
+
+# ===========================================================================
+# CAMADA 6 — SAÍDA (CSV + DATASET)
+# ===========================================================================
+
+
+def write_csv(
+    ticker_id: str,
+    levels: dict,
+    flow: dict,
+    spot_out: float,
+    df_raw: pd.DataFrame | None,
+    greeks: dict,
+) -> None:
+    """Escreve uma linha no CSV do ticker e mantém MAX_CSV_ROWS.
+
+    Args:
+        ticker_id: "QQQ" ou "NQ_NDX".
+        levels: Dict de levels (já escalados para NQ se aplicável).
+        flow: Dict de flows do FlowCalculator.
+        spot_out: Spot na escala de saída.
+        df_raw: Chain normalizada (para min_dte, sec_min_dte).
+        greeks: Dict de second-order greeks.
+    """
+    global _written_ts_cache
+
+    ts = int(time.time())
+    dt_str = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+    date_str = datetime.now().strftime("%Y-%m-%d")
+
+    # Anti-duplicata
+    cache_key = f"{ticker_id}_{ts}"
+    if cache_key in _written_ts_cache:
+        log.debug("write_csv: duplicata ignorada (%s)", cache_key)
+        return
+    _written_ts_cache.add(cache_key)
+    if len(_written_ts_cache) > 5000:
+        _written_ts_cache = set(list(_written_ts_cache)[-3000:])
+
+    # Extrair min_dte e sec_min_dte
+    min_dte: float = 0.0
+    sec_min_dte: float = 0.0
+    if df_raw is not None and "dte" in df_raw.columns:
+        try:
+            sorted_dtes = sorted(df_raw["dte"].dropna().unique())
+            min_dte = float(sorted_dtes[0]) if len(sorted_dtes) > 0 else 0.0
+            sec_min_dte = float(sorted_dtes[1]) if len(sorted_dtes) > 1 else min_dte
+        except Exception:
+            pass
+
+    def _f(v: object, decimals: int = 2) -> float:
+        try:
+            return round(float(v), decimals)
+        except (TypeError, ValueError):
+            return 0.0
+
+    row = {
+        "id":               int(time.time() * 1000),
+        "timestamp":        int(ts),
+        "datetime":         dt_str,
+        "date":             date_str,
+        "ticker":           ticker_id,
+        "spot":             round(float(spot_out), 2),
+        "z_mlgamma":        _f(levels.get("z_mlgamma", 0)),
+        "z_msgamma":        _f(levels.get("z_msgamma", 0)),
+        "o_mlgamma":        _f(levels.get("o_mlgamma", 0)),
+        "o_msgamma":        _f(levels.get("o_msgamma", 0)),
+        "zero_mcall":       _f(levels.get("zero_mcall", 0)),
+        "zero_mput":        _f(levels.get("zero_mput", 0)),
+        "one_mcall":        _f(levels.get("one_mcall", 0)),
+        "one_mput":         _f(levels.get("one_mput", 0)),
+        "zgr":              _f(flow.get("zgr", 0)),
+        "ogr":              _f(flow.get("ogr", 0)),
+        "zcvr":             _f(flow.get("zcvr", 0)),
+        "ocvr":             _f(flow.get("ocvr", 0)),
+        "dexoflow":         _f(flow.get("dexoflow", 0)),
+        "one_dexoflow":     _f(flow.get("one_dexoflow", 0)),
+        "gexoflow":         _f(flow.get("gexoflow", 0)),
+        "one_gexoflow":     _f(flow.get("one_gexoflow", 0)),
+        "cvroflow":         _f(flow.get("cvroflow", 0)),
+        "one_cvroflow":     _f(flow.get("one_cvroflow", 0)),
+        "zero_gamma":       _f(levels.get("zero_gamma", 0)),
+        "mpos_vol":         _f(levels.get("mpos_vol", levels.get("z_mlgamma", 0))),
+        "mpos_oi":          _f(levels.get("mpos_oi", 0)),
+        "mneg_vol":         _f(levels.get("mneg_vol", levels.get("z_msgamma", 0))),
+        "mneg_oi":          _f(levels.get("mneg_oi", 0)),
+        "net_gex_vol":      _f(levels.get("net_gex_vol", 0)),
+        "state_zero_gamma": _f(levels.get("zero_gamma", 0)),
+        "state_mpos_vol":   _f(levels.get("mpos_vol", levels.get("z_mlgamma", 0))),
+        "state_mneg_vol":   _f(levels.get("mneg_vol", levels.get("z_msgamma", 0))),
+        "state_net_gex_vol":_f(levels.get("net_gex_vol", 0)),
+        "agg_dex":          _f(levels.get("agg_call_dex", 0) + levels.get("agg_put_dex", 0)),
+        "agg_call_dex":     _f(levels.get("agg_call_dex", 0)),
+        "agg_put_dex":      _f(levels.get("agg_put_dex", 0)),
+        "one_agg_dex":      _f(levels.get("one_agg_call_dex", 0) + levels.get("one_agg_put_dex", 0)),
+        "one_agg_call_dex": _f(levels.get("one_agg_call_dex", 0)),
+        "one_agg_put_dex":  _f(levels.get("one_agg_put_dex", 0)),
+        "net_dex":          _f(levels.get("net_dex", 0)),
+        "net_call_dex":     _f(levels.get("net_call_dex", 0)),
+        "net_put_dex":      _f(levels.get("net_put_dex", 0)),
+        "one_net_dex":      _f(levels.get("one_net_dex", 0)),
+        "one_net_call_dex": _f(levels.get("one_net_call_dex", 0)),
+        "one_net_put_dex":  _f(levels.get("one_net_put_dex", 0)),
+        "min_dte":          _f(min_dte, 0),
+        "sec_min_dte":      _f(sec_min_dte, 0),
+        "zvanna":           _f(greeks.get("zvanna", 0) if greeks else 0),
+        "ovanna":           _f(greeks.get("ovanna", 0) if greeks else 0),
+        "zcharm":           _f(greeks.get("zcharm", 0) if greeks else 0),
+        "ocharm":           _f(greeks.get("ocharm", 0) if greeks else 0),
+    }
+
+    # Escrever no CSV com retry
+    csv_path = os.path.join(CSV_DIR, f"{ticker_id}.csv")
+    for attempt in range(3):
+        try:
+            file_exists = os.path.exists(csv_path) and os.path.getsize(csv_path) > 0
+            with open(csv_path, "a", newline="", encoding="utf-8") as fh:
+                writer = csv_module.DictWriter(fh, fieldnames=CSV_HEADER)
+                if not file_exists:
+                    writer.writeheader()
+                writer.writerow(row)
+            break
+        except PermissionError:
+            if attempt < 2:
+                time.sleep(0.1)
+            else:
+                log.error("write_csv: PermissionError após 3 tentativas — %s", csv_path)
+
+    # Truncar CSV se ultrapassar MAX_CSV_ROWS
+    try:
+        if os.path.exists(csv_path):
+            with open(csv_path, "r", encoding="utf-8") as fh:
+                lines = fh.readlines()
+            if len(lines) > MAX_CSV_ROWS + 1:
+                header = lines[0]
+                keep = lines[-MAX_CSV_ROWS:]
+                with open(csv_path, "w", encoding="utf-8") as fh:
+                    fh.write(header)
+                    fh.writelines(keep)
+    except Exception as exc:
+        log.warning("write_csv: erro ao truncar CSV (%s): %s", ticker_id, exc)
+
+    def _num(v, default=0.0):
+        try: return float(v) if v else default
+        except: return default
+
+    def _num_id():
+        return int(time.time() * 1000)
+
+    cm_id_z = _num_id(); cm_id_f = _num_id() + 1
+    log.debug("DEBUG write_csv classic_majors: net_gex_vol_key=%s net_gex_key=%s net_gex_val=%s net_gex_vol_val=%s",
+             "net_gex_vol" in levels, "net_gex" in levels,
+             levels.get("net_gex", "MISSING"), levels.get("net_gex_vol", "MISSING"))
+    cm_data_zero = {
+        "id": cm_id_z, "timestamp": int(ts), "datetime": dt_str, "date": date_str,
+        "ticker": ticker_id, "period": "zero",
+        "spot": round(float(spot_out), 2),
+        "zero_gamma":  _num(levels.get("zero_gamma", 0)),
+        "mpos_vol":    _num(levels.get("mpos_vol", levels.get("z_mlgamma", 0))),
+        "mpos_oi":     _num(levels.get("call_wall_oi", 0)),
+        "mneg_vol":    _num(levels.get("mneg_vol", levels.get("z_msgamma", 0))),
+        "mneg_oi":     _num(levels.get("put_wall_oi", 0)),
+        "net_gex_vol": _num(levels.get("net_gex_vol", 0)),
+        "net_gex_oi":  _num(levels.get("net_gex", 0)),
+    }
+    cm_data_full = {
+        "id": cm_id_f, "timestamp": int(ts), "datetime": dt_str, "date": date_str,
+        "ticker": ticker_id, "period": "full",
+        "spot": round(float(spot_out), 2),
+        "zero_gamma":  _num(levels.get("zero_gamma", 0)),
+        "mpos_vol":    _num(levels.get("mpos_vol", levels.get("o_mlgamma", 0))),
+        "mpos_oi":     _num(levels.get("one_mcall", 0)),
+        "mneg_vol":    _num(levels.get("mneg_vol", levels.get("o_msgamma", 0))),
+        "mneg_oi":     _num(levels.get("one_mput", 0)),
+        "net_gex_vol": _num(levels.get("net_gex_vol", 0)),
+        "net_gex_oi":  _num(levels.get("net_gex", 0)),
+    }
+    sm_id_z = _num_id(); sm_id_f = _num_id() + 2
+    sm_data_zero = {
+        "id": sm_id_z, "timestamp": int(ts), "datetime": dt_str, "date": date_str,
+        "ticker": ticker_id, "period": "zero",
+        "spot": round(float(spot_out), 2),
+        "zero_gamma":  _num(levels.get("zero_gamma", 0)),
+        "mpos_vol":    _num(levels.get("mpos_vol", levels.get("z_mlgamma", 0))),
+        "mneg_vol":    _num(levels.get("mneg_vol", levels.get("z_msgamma", 0))),
+        "net_gex_vol": _num(levels.get("net_gex_vol", 0)),
+    }
+    sm_data_full = {
+        "id": sm_id_f, "timestamp": int(ts), "datetime": dt_str, "date": date_str,
+        "ticker": ticker_id, "period": "full",
+        "spot": round(float(spot_out), 2),
+        "zero_gamma":  _num(levels.get("zero_gamma", 0)),
+        "mpos_vol":    _num(levels.get("mpos_vol", levels.get("o_mlgamma", 0))),
+        "mneg_vol":    _num(levels.get("mneg_vol", levels.get("o_msgamma", 0))),
+        "net_gex_vol": _num(levels.get("net_gex_vol", 0)),
+    }
+
+    update_dataset(
+        ticker_id, row,
+        [cm_data_zero, cm_data_full],
+        [sm_data_zero, sm_data_full],
+    )
+    log.info("write_csv: OK  ticker=%s  spot=%.2f  zero_gamma=%s",
+             ticker_id, spot_out, row["zero_gamma"])
+
+
+def update_dataset(
+    ticker_id: str,
+    of_data: dict,
+    cm_data: dict | list[dict],
+    sm_data: dict | list[dict],
+    cs_data: list[dict] | None = None,
+    gs_data: list[dict] | None = None,
+    gm_data: list[dict] | None = None,
+    cl_data: list[dict] | None = None,
+) -> None:
+    """Atualiza dataset em memória (thread-safe).
+
+    Args:
+        ticker_id: "QQQ" ou "NQ_NDX".
+        of_data: Record de orderflow.
+        cm_data: Record(s) de classic_majors (zero + full).
+        sm_data: Record(s) de state_majors (zero + full).
+        cs_data: Lista de records de chain_strikes.
+        gs_data: Lista de records de greeks_strikes.
+        gm_data: Lista de records de greeks_majors (agregado).
+        cl_data: Lista de records de chain_levels (top5).
+    """
+    _MAX_DATASET_ROWS = 1000
+
+    cm_records = cm_data if isinstance(cm_data, list) else [cm_data]
+    sm_records = sm_data if isinstance(sm_data, list) else [sm_data]
+
+    # Serializar strikes_json para string — NT ParseFlatJson não lê arrays aninhados.
+    # Internamente (scale, chain_levels) usa lista; no dataset vira string.
+    if cs_data:
+        for rec in cs_data:
+            if isinstance(rec.get("strikes_json"), (list, tuple)):
+                rec["strikes_json"] = json.dumps(rec["strikes_json"])
+    if gs_data:
+        for rec in gs_data:
+            if isinstance(rec.get("strikes_json"), (list, tuple)):
+                rec["strikes_json"] = json.dumps(rec["strikes_json"])
+
+    with data_lock:
+        for table, records in (
+            ("orderflow",      [of_data] if of_data else []),
+            ("classic_majors", cm_records),
+            ("state_majors",   sm_records),
+            ("chain_strikes",  cs_data or []),
+            ("greeks_strikes", gs_data or []),
+            ("greeks_majors",  gm_data or []),
+            ("chain_levels",   cl_data or []),
+        ):
+            dataset[table].extend(records)
+            if len(dataset[table]) > _MAX_DATASET_ROWS:
+                dataset[table] = dataset[table][-_MAX_DATASET_ROWS:]
+
+
+def update_sample_gamma_csv() -> None:
+    """Grava sample_gamma_levels.csv concatenando NQ_NDX.csv + QQQ.csv."""
+    ndx_src = os.path.join(CSV_DIR, "NQ_NDX.csv")
+    qqq_src = os.path.join(CSV_DIR, "QQQ.csv")
+    target  = os.path.join(CSV_DIR, "sample_gamma_levels.csv")
+    tmp_path = target + ".tmp"
+
+    if not os.path.exists(ndx_src):
+        log.warning("update_sample_gamma_csv: NQ_NDX.csv não encontrado — skip")
+        return
+
+    for attempt in range(3):
+        try:
+            with open(ndx_src, "r", encoding="utf-8") as fn:
+                ndx_lines = fn.readlines()
+
+            qqq_lines: list[str] = []
+            if os.path.exists(qqq_src):
+                with open(qqq_src, "r", encoding="utf-8") as fq:
+                    qqq_lines = fq.readlines()
+
+            with open(tmp_path, "w", encoding="utf-8") as ft:
+                ft.writelines(ndx_lines)
+                if len(qqq_lines) > 1:
+                    ft.writelines(qqq_lines[1:])
+
+            os.replace(tmp_path, target)
+            return
+        except PermissionError:
+            if attempt < 2:
+                time.sleep(0.1)
+            else:
+                log.error("update_sample_gamma_csv: PermissionError após 3 tentativas")
+        except Exception as exc:
+            log.error("update_sample_gamma_csv: erro inesperado: %s", exc)
+            return
+
+
+# ===========================================================================
+# CAMADA 7 — SERVIDOR HTTP
+# ===========================================================================
+
+
+class CBOEServerHandler(BaseHTTPRequestHandler):
+    """Handler HTTP — implementa endpoints da SPEC.md §9."""
+
+    def do_GET(self) -> None:
+        parsed = urlparse(self.path)
+        params = parse_qs(parsed.query)
+        action = params.get("action", [""])[0]
+
+        if action == "validate":
+            self._handle_validate()
+        elif action == "data":
+            self._handle_data(params)
+        elif action == "poll":
+            self._handle_poll(params)
+        elif action == "reload":
+            self._handle_reload()
+        else:
+            self._send_error_json(f"Unknown action: {action!r}", status=400)
+
+    def _handle_validate(self) -> None:
+        self._send_json({"status": "ok", "license_key": "local"})
+
+    def _handle_data(self, params: dict) -> None:
+        tables_param = params.get("tables", [""])[0]
+        requested = [t.strip() for t in tables_param.split(",") if t.strip()]
+        ticker_filter = params.get("ticker", [""])[0].strip()
+        last_n = int(params.get("last", ["0"])[0] or 0)
+
+        with data_lock:
+            response: dict = {"status": "ok"}
+            for table in requested:
+                if table not in dataset:
+                    response[table] = []
+                    continue
+                rows = list(dataset[table])
+                if ticker_filter:
+                    rows = [r for r in rows if r.get("ticker", "") == ticker_filter]
+                if last_n > 0:
+                    rows = rows[-last_n:]
+                response[table] = rows
+
+        self._send_json(response)
+
+    def _handle_poll(self, params: dict) -> None:
+        since_ts = int(params.get("since_ts", ["0"])[0] or 0)
+        tables_param = params.get("tables", [""])[0]
+        requested = [t.strip() for t in tables_param.split(",") if t.strip()]
+        ticker_filter = params.get("ticker", [""])[0].strip()
+
+        with data_lock:
+            response: dict = {}
+            for table in requested:
+                if table not in dataset:
+                    response[table] = []
+                    continue
+                filtered = []
+                for r in dataset[table]:
+                    raw_ts = r.get("timestamp", 0)
+                    if isinstance(raw_ts, str):
+                        try:
+                            ts_int = int(float(raw_ts))
+                        except (ValueError, TypeError):
+                            ts_int = 0
+                    else:
+                        ts_int = int(raw_ts)
+                    if ts_int > since_ts:
+                        filtered.append(r)
+                if ticker_filter:
+                    filtered = [r for r in filtered if r.get("ticker", "") == ticker_filter]
+                response[table] = filtered
+
+        self._send_json(response)
+
+    def _handle_reload(self) -> None:
+        global _force_reload
+        _force_reload = True
+        _reload_event.set()
+        log.info("HTTP reload: re-fetch forçado no próximo ciclo")
+        self._send_json({"status": "ok", "message": "reload scheduled"})
+
+    def _send_json(self, payload: object, status: int = 200) -> None:
+        body = json.dumps(payload).encode("utf-8")
+        self.send_response(status)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(body)))
+        self.send_header("Access-Control-Allow-Origin", "*")
+        self.end_headers()
+        self.wfile.write(body)
+
+    def _send_error_json(self, message: str, status: int = 400) -> None:
+        self._send_json({"status": "error", "message": message}, status=status)
+
+    def log_message(self, format: str, *args) -> None:
+        log.debug("HTTP %s", format % args)
+
+
+# ===========================================================================
+# LOOP PRINCIPAL
+# ===========================================================================
+
+_force_reload: bool = False
+_reload_event = threading.Event()
+
+
+def fetch_and_write() -> None:
+    """Loop principal: busca chain CBOE, calcula GEX/DEX, grava CSV e dataset.
+
+    Fluxo por ciclo (a implementar nas fases seguintes):
+        1. fetch_cboe_chain("QQQ") → (df_raw, spot_qqq)
+        2. prepare_chain(df_raw, spot_qqq) → df
+        3. calc_dex_levels(df, spot_qqq, dte_filter=0) → dex_0dte
+        4. calc_gex_levels(df, spot_qqq, dte_filter=0) → levels_0dte
+        5. calc_overnight_levels(df, spot_qqq) → levels_o
+        6. FlowCalculator.update(df, spot_qqq) → flow
+        7. calc_second_order_greeks(df, spot_qqq) → greeks
+        8. Merge: levels = {**levels_0dte, **levels_o, **dex_0dte}
+        9. write_csv("QQQ", levels, flow, spot_qqq, df, greeks)
+        10. Gerar chain_strikes e greeks_strikes para QQQ
+        11. scale_levels_to_nq + write_csv("NQ_NDX") + chain_strikes NQ
+        12. update_sample_gamma_csv()
+    """
+    global last_timestamp, _force_reload
+
+    _qqq_cache: dict = {
+        "levels": None, "spot": None, "flow": None, "greeks": None,
+    }
+    flow_calc: dict = {
+        "QQQ":    FlowCalculator(),
+        "NQ_NDX": FlowCalculator(),
+    }
+
+    log.info("fetch_and_write: iniciando loop (refresh=%ds)", DEFAULT_REFRESH)
+
+    while True:
+        if not _force_reload:
+            _reload_event.wait(timeout=DEFAULT_REFRESH)
+            _reload_event.clear()
+        else:
+            _reload_event.clear()
+        _force_reload = False
+
+        try:
+            # ── QQQ ───────────────────────────────────────────────────────
+            try:
+                df_raw_qqq, spot_qqq = fetch_cboe_chain("QQQ")
+                df_qqq = prepare_chain(df_raw_qqq, spot_qqq)
+
+                if spot_qqq < 100:
+                    log.warning("QQQ spot=%.2f inválido — ciclo ignorado", spot_qqq)
+                    continue
+
+                # ── CÁLCULOS ─────────────────────────────────────────────────
+                dex_0dte = calc_dex_levels(df_qqq, spot_qqq, dte_filter=0)
+                levels_z = calc_gex_levels(df_qqq, spot_qqq, dte_filter=0)
+                levels_o = calc_overnight_levels(df_qqq, spot_qqq)
+                flow_qqq = flow_calc["QQQ"].update(df_qqq, spot_qqq, df_raw_qqq)
+                greeks_qqq = calc_second_order_greeks(df_qqq, spot_qqq)
+
+                # ── SINT32 SCALE: normalizar para escala compacta da API ──────
+                # Fix 24/Jul: API real retorna valores em formato sint32
+                # (inteiro 32-bit compacto). Nossos cálculos BS produzem
+                # valores 4-113× maiores. Fatores empíricos de 697 captures.
+                # REF: sessao-24jul2026-analise
+                _g_scale = SINT32_GEX_SCALE_QQQ
+                for _gk in ("net_gex", "net_gex_vol", "sum_gex_vol", "sum_gex_oi",
+                            "call_wall_vol", "put_wall_vol", "call_wall_oi", "put_wall_oi",
+                            "gamma_neg_vol", "gamma_pos_vol", "gamma_neg_oi", "gamma_pos_oi"):
+                    if _gk in levels_z and abs(levels_z[_gk]) > 0.001:
+                        levels_z[_gk] = levels_z[_gk] / _g_scale
+                    if _gk in levels_o and abs(levels_o[_gk]) > 0.001:
+                        levels_o[_gk] = levels_o[_gk] / _g_scale
+
+                _d_scale = SINT32_DEX_SCALE_QQQ
+                for _dk in ("agg_dex", "agg_call_dex", "agg_put_dex",
+                            "net_dex", "net_call_dex", "net_put_dex",
+                            "one_agg_dex", "one_agg_call_dex", "one_agg_put_dex",
+                            "one_net_dex", "one_net_call_dex", "one_net_put_dex"):
+                    for _dd in (dex_0dte, levels_o):
+                        if _dk in _dd and abs(_dd[_dk]) > 0.001:
+                            _dd[_dk] = _dd[_dk] / _d_scale
+
+                # ── FLOWS: sint32 scale por tipo ──────────────────────────────
+                # FlowCalculator retorna valores em escala bruta (dólar).
+                # Cada tipo de flow tem escala diferente relativa à API comprimida.
+                # Calibração 24/Jul v3 — baseada em 3 timestamps de captures pareadas:
+                #
+                # ogr (all-DTE): scale /9  → ratio orig/our ≈ 1.06 ✅
+                # zgr (all-DTE): scale /0.9 → ratio orig/our ≈ 10× ogr (= orig zgr) ✅
+                #   Motivo: ORIG usa fórmula S² (spot²) para zgr, enquanto ogr usa S×0.01.
+                #   zgr_output = zgr_raw / 0.9 = ogr_raw × (1/0.9) ≈ 1.11 × ogr_raw
+                #   ogr_output = ogr_raw / 9
+                #   zgr/ogr ratio = (1/0.9) / (1/9) = 10.0 ✅ (bate com orig)
+                #
+                # zcvr/ocvr: sign PROBLEM (our zcvr=+18.6 vs orig zcvr=-1526)
+                #   — não alterar escala até resolver o sinal.
+                # REF: sessao-24jul2026-analise, capture 112554/113210/114340.
+                _flow_scales = {
+                    "zgr": SINT32_GEX_SCALE_QQQ,  # QQQ: mantém scale /9 (original).
+                    "ogr": SINT32_GEX_SCALE_QQQ,   # NDX path usa 0.9 (apenas NDX).
+                    "zcvr": SINT32_GEX_SCALE_QQQ,
+                    "ocvr": SINT32_GEX_SCALE_QQQ,
+                    # gexoflow/dexoflow/cvroflow já passaram por GEXOFLOW_SCALE
+                    # (1/176000) e DEXOFLOW_SCALE (1/37300) dentro do FlowCalculator.
+                    # Valores resultantes são O(1) ou menores — escala adicional 1.0.
+                    "gexoflow": 1.0, "one_gexoflow": 1.0,
+                    "dexoflow": 1.0, "one_dexoflow": 1.0,
+                    "cvroflow": 1.0, "one_cvroflow": 1.0,
+                }
+                flow_qqq = {
+                    k: (v / _flow_scales.get(k, 1.0) if isinstance(v, (int, float)) and abs(v) > 0.001 else v)
+                    for k, v in flow_qqq.items()
+                }
+
+                # Merge
+                log.debug("DEBUG calc_gex_levels: net_gex=%.2f  net_gex_vol=%.2f  diff=%.2f",
+                         levels_z.get("net_gex", 0), levels_z.get("net_gex_vol", 0),
+                         levels_z.get("net_gex", 0) - levels_z.get("net_gex_vol", 0))
+                log.debug("DEBUG calc_dex_levels: agg_dex=%.2f  net_dex=%.2f",
+                         dex_0dte.get("agg_dex", 0), dex_0dte.get("net_dex", 0))
+                levels_qqq = {
+                    **levels_z,
+                    **dex_0dte,
+                    "o_mlgamma": levels_o.get("o_mlgamma", 0),
+                    "o_msgamma": levels_o.get("o_msgamma", 0),
+                    "one_mcall": levels_o.get("one_mcall", 0),
+                    "one_mput":  levels_o.get("one_mput", 0),
+                    "one_agg_call_dex": levels_o.get("one_agg_call_dex", 0),
+                    "one_agg_put_dex":  levels_o.get("one_agg_put_dex", 0),
+                    "one_agg_dex":      levels_o.get("one_agg_dex", 0),
+                    "one_net_dex":      levels_o.get("one_net_dex", 0),
+                    "one_net_call_dex": levels_o.get("one_net_call_dex", 0),
+                    "one_net_put_dex":  levels_o.get("one_net_put_dex", 0),
+                }
+
+                # NOTA: Calibração ZGR_CALIB=19.3× REMOVIDA (24/Jul).
+                # Era compensação para bugs já corrigidos (FlowCalculator.CONTRACT_MULT
+                # era 100 → agora 1.0; escala ajustada via SINT32 scale).
+                # zgr é exposição ABSOLUTA, NÃO delta entre ciclos (revertido 24/Jul v2).
+                # REF: sessao-24jul2026-resume-v2, sessao-24jul2026-analise, 697 captures.
+                flow_calib = dict(flow_qqq)
+
+                validate_output("QQQ", levels_qqq, spot_qqq)
+
+                write_csv("QQQ", levels_qqq, flow_calib, spot_qqq, df_qqq, greeks_qqq)
+
+                # ── chain_strikes + greeks_strikes para QQQ ─────────────────
+                cs_qqq = []
+
+                # Usar TODOS os DTEs para "zero" (API retorna ~9000 strikes, não só 0DTE)
+                # "zero" = chain completa (todos DTEs) sem filtro
+                # "full" = chain completa (todos DTEs)
+                for chain_type in ("classic", "state"):
+                    cs_qqq.append(build_chain_strikes(
+                        df_qqq, spot_qqq, "zero", chain_type, ticker="QQQ",
+                    ))
+                    cs_qqq.append(build_chain_strikes(
+                        df_qqq, spot_qqq, "full", chain_type, ticker="QQQ",
+                    ))
+
+                gs_qqq = []
+                for greek_type in ("delta", "gamma", "vanna", "charm"):
+                    gs_qqq.append(build_greeks_strikes(
+                        df_qqq, spot_qqq, greek_type, "zero", ticker="QQQ",
+                    ))
+
+                # Build greeks_majors e chain_levels para o NT Ladder
+                gm_qqq = build_greeks_majors(gs_qqq, "QQQ")
+                cl_qqq = build_chain_levels(cs_qqq, "QQQ")
+
+                # Update dataset QQQ com chain_strikes e greeks_strikes
+                update_dataset("QQQ", {}, [], [],
+                    cs_data=cs_qqq, gs_data=gs_qqq,
+                    gm_data=gm_qqq, cl_data=cl_qqq,
+                )
+
+                _qqq_cache["levels"] = dict(levels_qqq)
+                _qqq_cache["spot"]   = spot_qqq
+                _qqq_cache["flow"]   = dict(flow_qqq)
+                _qqq_cache["greeks"] = dict(greeks_qqq) if greeks_qqq else {}
+                _qqq_cache["df"]     = df_qqq
+                _qqq_cache["df_0dte"] = df_qqq  # cache: usar df completo
+
+                log.info(
+                    "QQQ: spot=%.2f  zero_gamma=%.2f  z_mlg=%.0f  z_msg=%.0f  "
+                    "o_mlg=%.0f  zgr=%.1f  zcvr=%.1f",
+                    spot_qqq,
+                    levels_qqq.get("zero_gamma", 0),
+                    levels_qqq.get("z_mlgamma", 0),
+                    levels_qqq.get("z_msgamma", 0),
+                    levels_qqq.get("o_mlgamma", 0),
+                    flow_qqq.get("zgr", 0),
+                    flow_qqq.get("zcvr", 0),
+                )
+
+            except Exception as exc:
+                log.warning("fetch_and_write: erro no ciclo QQQ: %s", exc)
+
+            # ── NQ_NDX ────────────────────────────────────────────────────
+            if _qqq_cache["levels"] is not None and _qqq_cache["spot"] is not None:
+                try:
+                    spot_qqq_cached = _qqq_cache["spot"]
+                    ratio, nq_spot_out = get_nq_spot(spot_qqq_cached)
+
+                    # ── QQQ scaling + NDX real (caminho canônico) ──────────
+                    # NOTA: Integração Barchart removida em 24/Jul/2026.
+                    # GexBot deriva NQ de NDX/QQQ (não usa chain real CME).
+                    # Código arquivado em: barchart_integration_archive.py
+                    ndx_ok = False
+                    levels_nq = scale_levels_to_nq(
+                        _qqq_cache["levels"], spot_qqq_cached, ratio
+                    )
+                    # Níveis: QQQ scaling (0.4% erro vs NDX real — excelente)
+                    # Flows/DEX: tentar NDX real (249× melhor), fallback p/ QQQ scaling
+                    flow_nq = {}
+                    greeks_nq = {}
+                    nq_spot_final = nq_spot_out
+                    try:
+                        df_raw_ndx, spot_ndx = fetch_cboe_chain("NDX")
+                        df_ndx = prepare_chain(df_raw_ndx, spot_ndx)
+
+                        # Cache NDX chain para chain_strikes (step $5-10 vs QQQ $205)
+                        _qqq_cache["df_ndx"] = df_ndx
+                        _qqq_cache["spot_ndx"] = spot_ndx
+
+                        flow_nq = flow_calc["NQ_NDX"].update(df_ndx, spot_ndx, df_raw_ndx)
+                        # ── SINT32 scale para NDX flows ──────────────────────────
+                        # Idêntico ao QQQ: zgr/ogr/zcvr/ocvr precisam do fator
+                        # de calibração empírico. zgr=0.9 (orig zgr ≈ 10× orig ogr).
+                        # REF: _flow_scales no loop QQQ (capture 112554/113210/114340).
+                        _ndx_flow_scales = {
+                            "zgr": 0.9, "ogr": SINT32_GEX_SCALE_QQQ,
+                            "zcvr": SINT32_GEX_SCALE_QQQ,
+                            "ocvr": SINT32_GEX_SCALE_QQQ,
+                        }
+                        flow_nq = {
+                            k: (v / _ndx_flow_scales.get(k, 1.0)
+                                if isinstance(v, (int, float)) and abs(v) > 0.001 else v)
+                            for k, v in flow_nq.items()
+                        }
+                        dex_ndx = calc_dex_levels(df_ndx, spot_ndx, dte_filter=0)
+                        # Aplicar sint32 scale para NDX (mesmo fator do QQQ)
+                        for _dk in ("agg_dex", "agg_call_dex", "agg_put_dex",
+                                    "net_dex", "net_call_dex", "net_put_dex"):
+                            if _dk in dex_ndx and abs(dex_ndx[_dk]) > 0.001:
+                                dex_ndx[_dk] = dex_ndx[_dk] / SINT32_DEX_SCALE_QQQ
+                        levels_nq.update(dex_ndx)
+                        greeks_nq = calc_second_order_greeks(df_ndx, spot_ndx)
+
+                        # NOTA: Calibração 19.3× REMOVIDA (24/Jul).
+                        # Era compensação para dois bugs já corrigidos. zgr permanece
+                        # como exposição ABSOLUTA (NÃO delta entre ciclos) — confirmado
+                        # via 697 captures (média ≠ 0, trocas de sinal 1.3%, não ~50%).
+                        # REF: sessao-24jul2026-resume-v2, sessao-24jul2026-analise.
+                        # Flows volume-based: usar QQQ (mais volume = sinal mais confiável)
+                        # NDX real tem volume insuficiente para trade classification
+                        if _qqq_cache.get("flow"):
+                            for _ck in ("gexoflow", "one_gexoflow", "dexoflow", "one_dexoflow",
+                                         "cvroflow", "one_cvroflow"):
+                                if _ck in flow_nq and _ck in _qqq_cache["flow"]:
+                                    flow_nq[_ck] = _qqq_cache["flow"][_ck]
+
+                        validate_output("NQ_NDX", levels_nq, spot_ndx)
+                        write_csv("NQ_NDX", levels_nq, flow_nq, spot_ndx, df_ndx, greeks_nq)
+                        nq_spot_final = spot_ndx
+                        ndx_ok = True
+                        log.info("NQ_NDX: NDX real OK  spot=%.0f  zgr=%.1f  zcvr=%.1f",
+                                 spot_ndx, flow_nq.get("zgr", 0), flow_nq.get("zcvr", 0))
+
+                    except Exception as ndx_exc:
+                        log.warning("NQ_NDX: NDX fetch falhou (%s), usando QQQ scaling", ndx_exc)
+
+                    if not ndx_ok:
+                        FLOW_RATIO = 5.5
+                        flow_nq = {}
+                        greeks_nq = dict(_qqq_cache.get("greeks") or {})
+                        for _fk, _fv in _qqq_cache["flow"].items():
+                            if _fk in ("zgr", "ogr", "zcvr", "ocvr", "zvanna", "ovanna"):
+                                flow_nq[_fk] = _fv * FLOW_RATIO
+                            else:
+                                flow_nq[_fk] = _fv
+                        validate_output("NQ_NDX", levels_nq, nq_spot_out)
+                        write_csv("NQ_NDX", levels_nq, flow_nq, nq_spot_out, None, greeks_nq)
+
+                    # ── chain_strikes + greeks_strikes para NQ_NDX ──────────
+                    # Usa NDX chain (step ~$5-10) em vez de QQQ (step ~$205).
+                    # A API GexBot deriva NQ de NDX/QQQ — confirmação arquitetural.
+                    # REF: DESCOBERTA-arquitetura-gexbot-23jul.md, api-gexbot-referencia §3.4
+                    cs_nq = []
+                    gs_nq = []
+                    ndx_df = _qqq_cache.get("df_ndx")
+                    ndx_spot_cached = _qqq_cache.get("spot_ndx")
+
+                    if ndx_df is not None and ndx_spot_cached is not None and ndx_spot_cached > 0:
+                        # NDX chain: strikes em step ~$5-10, escala próxima ao NQ
+                        ndx_to_nq = nq_spot_final / ndx_spot_cached  # ≈ 1.006
+                        for chain_type in ("classic", "state"):
+                            for period in ("zero", "full"):
+                                cs = build_chain_strikes(
+                                    ndx_df, ndx_spot_cached, period, chain_type,
+                                    ticker="NQ_NDX",
+                                )
+                                cs_nq.append(_scale_chain_strikes_nq(cs, ndx_to_nq, spot_nq=nq_spot_final))
+                        for greek_type in ("delta", "gamma", "vanna", "charm"):
+                            gs = build_greeks_strikes(
+                                ndx_df, ndx_spot_cached, greek_type, "zero",
+                                ticker="NQ_NDX",
+                            )
+                            gs_nq.append(_scale_greeks_strikes_nq(gs, ndx_to_nq, spot_nq=nq_spot_final))
+                    elif _qqq_cache.get("df") is not None:
+                        # Fallback: QQQ scaling (step ~$205)
+                        df_qqq_cached = _qqq_cache["df"]
+                        for chain_type in ("classic", "state"):
+                            for period in ("zero", "full"):
+                                cs_qqq = build_chain_strikes(
+                                    df_qqq_cached, spot_qqq_cached, period, chain_type,
+                                    ticker="NQ_NDX",
+                                )
+                                cs_nq.append(_scale_chain_strikes_nq(cs_qqq, ratio, spot_nq=nq_spot_final))
+                        for greek_type in ("delta", "gamma", "vanna", "charm"):
+                            gs_qqq = build_greeks_strikes(
+                                df_qqq_cached, spot_qqq_cached, greek_type, "zero",
+                                ticker="NQ_NDX",
+                            )
+                            gs_nq.append(_scale_greeks_strikes_nq(gs_qqq, ratio, spot_nq=nq_spot_final))
+
+                    # Sincronizar spot do chain_strikes com o NQ real
+                    for _cs in cs_nq:
+                        _cs["spot"] = nq_spot_final
+                    for _gs in gs_nq:
+                        _gs["spot"] = nq_spot_final
+
+                    # Build greeks_majors e chain_levels para o NT Ladder
+                    gm_nq = build_greeks_majors(gs_nq, "NQ_NDX")
+                    cl_nq = build_chain_levels(cs_nq, "NQ_NDX")
+
+                    # Update dataset com chain_strikes e greeks_strikes
+                    update_dataset("NQ_NDX", {}, [], [],
+                        cs_data=cs_nq, gs_data=gs_nq,
+                        gm_data=gm_nq, cl_data=cl_nq,
+                    )
+
+                    log.info(
+                        "NQ_NDX: spot=%.0f  ratio=%.4f  zero_gamma=%.0f  %s",
+                        nq_spot_final, ratio, levels_nq.get("zero_gamma", 0),
+                        "NDX_real" if ndx_ok else "QQQ_scaled",
+                    )
+
+                except Exception as exc:
+                    log.warning("fetch_and_write: erro no ciclo NQ_NDX: %s", exc)
+
+            # ── MERGE ─────────────────────────────────────────────────────
+            try:
+                update_sample_gamma_csv()
+            except Exception as exc:
+                log.warning("fetch_and_write: erro em update_sample_gamma_csv: %s", exc)
+
+            with data_lock:
+                last_timestamp = int(time.time())
+
+        except Exception as exc:
+            log.error("fetch_and_write: erro inesperado no loop: %s", exc)
+
+
+def main() -> None:
+    """Entry point do servidor."""
+    global DEFAULT_REFRESH, RATIO_NDX_QQQ_FALLBACK
+
+    parser = argparse.ArgumentParser(
+        description="cboe_server_v3 — RTI-Local GEX/DEX Server (v3.0)",
+        formatter_class=argparse.ArgumentDefaultsHelpFormatter,
+    )
+    parser.add_argument("--port", type=int, default=DEFAULT_PORT, help="Porta HTTP")
+    parser.add_argument("--refresh", type=int, default=DEFAULT_REFRESH,
+                        help="Intervalo entre ciclos (segundos)")
+    parser.add_argument("--ratio", type=float, default=None,
+                        help=f"Override do ratio QQQ→NQ (padrão: {RATIO_NDX_QQQ_FALLBACK})")
+    args = parser.parse_args()
+
+    DEFAULT_REFRESH = args.refresh
+    if args.ratio is not None:
+        RATIO_NDX_QQQ_FALLBACK = args.ratio
+        # Override manual = equivalente ao trader ajustando PriceMul no NT8 pela manhã
+        # Trava o congelamento diário para hoje, evitando que o próximo ciclo recalcule
+        global _ratio_daily_date, _ratio_daily_value
+        _ratio_daily_value = args.ratio
+        _ratio_daily_date = time.strftime("%Y-%m-%d")
+        log.info("Ratio override: %.4f (fixado para hoje)", RATIO_NDX_QQQ_FALLBACK)
+
+    os.makedirs(CSV_DIR, exist_ok=True)
+    log.info("CSV_DIR: %s", CSV_DIR)
+    log.info("RATIO_NDX_QQQ_FALLBACK: %.4f", RATIO_NDX_QQQ_FALLBACK)
+
+    # Pré-carregamento de histórico do dia
+    from collections import Counter
+    today = datetime.now().strftime("%Y-%m-%d")
+
+    for ticker_id in ("NQ_NDX", "QQQ"):
+        csv_path = os.path.join(CSV_DIR, f"{ticker_id}.csv")
+        if not os.path.exists(csv_path):
+            continue
+        try:
+            with open(csv_path, "r", encoding="utf-8") as fh:
+                reader = csv_module.DictReader(fh)
+                rows = list(reader)
+
+            rows_today = [r for r in rows if r.get("date", "") == today]
+            rows_old   = [r for r in rows if r.get("date", "") != today]
+
+            if rows_old:
+                log.info("main: %s — descartando %d linhas antigas", ticker_id, len(rows_old))
+                try:
+                    fieldnames = list(rows_today[0].keys()) if rows_today else CSV_HEADER
+                    with open(csv_path, "w", newline="", encoding="utf-8") as fh:
+                        writer = csv_module.DictWriter(fh, fieldnames=fieldnames)
+                        writer.writeheader()
+                        writer.writerows(rows_today)
+                except Exception as exc:
+                    log.warning("main: erro ao reescrever %s: %s", ticker_id, exc)
+
+            rows = rows_today
+            date_counts: Counter = Counter(r.get("date", "") for r in rows if r.get("date"))
+            trade_date = today if today in date_counts else (
+                max(date_counts.keys(), key=lambda d: date_counts[d]) if date_counts else today
+            )
+
+            loaded = 0
+            with data_lock:
+                for row in rows:
+                    if row.get("date", "") != trade_date:
+                        continue
+                    ts = row.get("timestamp", "")
+                    if not ts:
+                        continue
+                    _written_ts_cache.add(f"{ticker_id}_{ts}")
+
+                    of_data = {k: row.get(k, "0") for k in CSV_HEADER}
+                    # Converter tipos — CSV sempre lê como string
+                    for _k in list(of_data.keys()):
+                        if _k in ("datetime", "date", "ticker"):
+                            continue
+                        try:
+                            _v = of_data[_k]
+                            if _k in ("id", "timestamp"):
+                                of_data[_k] = int(float(_v))
+                            else:
+                                of_data[_k] = float(_v)
+                        except (ValueError, TypeError):
+                            if _k in ("id", "timestamp"):
+                                of_data[_k] = 0
+                            else:
+                                of_data[_k] = 0.0
+                    of_data["ticker"] = ticker_id
+                    _ts_int = int(float(ts)) if ts else 0
+                    def _csv_num(v: str, default: float = 0.0) -> float:
+                        try: return float(v) if v else default
+                        except: return default
+                    _cm_id = int(_csv_num(row.get("id", "0"))) if row.get("id") else _ts_int * 1000
+                    cm_data = {
+                        "id": _cm_id, "timestamp": _ts_int, "ticker": ticker_id,
+                        "spot": _csv_num(row.get("spot", "0")),
+                        "zero_gamma": _csv_num(row.get("zero_gamma", "0")),
+                        "mpos_vol": _csv_num(row.get("mpos_vol", "0")),
+                        "mpos_oi": _csv_num(row.get("mpos_oi", "0")),
+                        "mneg_vol": _csv_num(row.get("mneg_vol", "0")),
+                        "mneg_oi": _csv_num(row.get("mneg_oi", "0")),
+                        "net_gex_vol": _csv_num(row.get("net_gex_vol", "0")),
+                        "net_gex_oi": _csv_num(row.get("net_gex_oi", "0")),
+                    }
+                    sm_data = {
+                        "id": _cm_id + 1, "timestamp": _ts_int, "ticker": ticker_id,
+                        "spot": _csv_num(row.get("spot", "0")),
+                        "zero_gamma": _csv_num(row.get("zero_gamma", "0")),
+                        "mpos_vol": _csv_num(row.get("mpos_vol", "0")),
+                        "mneg_vol": _csv_num(row.get("mneg_vol", "0")),
+                        "net_gex_vol": _csv_num(row.get("net_gex_vol", "0")),
+                    }
+                    dataset["orderflow"].append(of_data)
+                    dataset["classic_majors"].append(cm_data)
+                    dataset["state_majors"].append(sm_data)
+                    loaded += 1
+
+            log.info("main: %s — %d records pré-carregados (data=%s)", ticker_id, loaded, trade_date)
+        except Exception as exc:
+            log.warning("main: erro ao pré-carregar %s: %s", ticker_id, exc)
+
+    # Iniciar thread de fetch
+    fetch_thread = threading.Thread(
+        target=fetch_and_write, name="fetch_and_write", daemon=True,
+    )
+    fetch_thread.start()
+    log.info("Thread fetch_and_write iniciada (refresh=%ds)", DEFAULT_REFRESH)
+
+    # Subir HTTP server
+    server_address = ("127.0.0.1", args.port)
+    httpd = HTTPServer(server_address, CBOEServerHandler)
+    log.info("Servidor HTTP em http://%s:%d/indicator-api", *server_address)
+    log.info("Endpoints disponíveis:")
+    log.info("  GET /indicator-api?action=validate")
+    log.info("  GET /indicator-api?action=data&tables=orderflow&ticker=QQQ")
+    log.info("  GET /indicator-api?action=data&tables=classic_majors&ticker=NQ_NDX")
+    log.info("  GET /indicator-api?action=poll&since_ts=X&tables=orderflow,classic_majors,state_majors,chain_strikes,greeks_strikes")
+    log.info("  GET /indicator-api?action=reload")
+    log.info("Pressione Ctrl+C para encerrar.")
+
+    try:
+        httpd.serve_forever()
+    except KeyboardInterrupt:
+        log.info("Servidor encerrado pelo usuário.")
+        httpd.server_close()
+
+
+
+# ---------------------------------------------------------------------------
+# build_greeks_majors
+# ---------------------------------------------------------------------------
+
+def build_greeks_majors(gs_list, ticker="QQQ"):
+    """Aggregate major_positive/major_negative from greeks_strikes results.
+
+    Parameters
+    ----------
+    gs_list : list of dict
+        Results from build_greeks_strikes.
+    ticker : str
+        Ticker symbol to tag records.
+
+    Returns
+    -------
+    list of dict, each with type, period, major_positive, major_negative,
+    major_long_gamma, major_short_gamma.
+    """
+    _now_ts = int(time.time())
+    _dt = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+    _date = datetime.now().strftime("%Y-%m-%d")
+    majors = []
+    for gs in gs_list:
+        majors.append({
+            "id": int(_next_id()),
+            "ticker": ticker,
+            "timestamp": _now_ts,
+            "datetime": _dt,
+            "date": _date,
+            "greek_type": gs.get("greek_type", ""),
+            "period": gs.get("period", ""),
+            "spot": gs.get("spot", 0.0),
+            "major_positive": gs.get("major_positive", 0.0),
+            "major_negative": gs.get("major_negative", 0.0),
+            "major_positive_value": gs.get("major_positive_value", 0.0),
+            "major_negative_value": gs.get("major_negative_value", 0.0),
+            "major_long_gamma": gs.get("major_long_gamma", 0.0),
+            "major_short_gamma": gs.get("major_short_gamma", 0.0),
+        })
+    return majors
+
+
+# ---------------------------------------------------------------------------
+# build_chain_levels
+# ---------------------------------------------------------------------------
+
+def build_chain_levels(cs_list, ticker="QQQ"):
+    """Extract top 5 positive and negative strikes from chain_strikes results.
+
+    Parameters
+    ----------
+    cs_list : list of dict
+        Results from build_chain_strikes.
+    ticker : str
+        Ticker symbol to tag records.
+
+    Returns
+    -------
+    list of dict, each with id, chain_type, period, top5_positive, top5_negative.
+    """
+    levels = []
+    for cs in cs_list:
+        strikes = cs.get("strikes_json", [])
+        if not strikes:
+            continue
+
+        # Ordena por s[1] = net_gex_vol (volume-based).
+        # VALIDADO EM PRÁTICA contra dados reais da API (24/Jul): pos1-5/neg1-5 da
+        # API batem com o top5 por net_gex_vol (entry[1]), NÃO por net_gex_oi (entry[2]).
+        # Nota: a doc original de 21/Jul dizia "por net_gex_oi" — estava desatualizada
+        # (anterior ao entry-swap de 23/Jul). A fórmula oficial GexBot (§4.1) é OI-based,
+        # mas o endpoint chain_levels da API ordena por volume na prática.
+        # REGRA: manter s[1] (vol). NÃO trocar para s[2] (oi).
+        sorted_strikes = sorted(strikes, key=lambda s: s[1], reverse=True)
+
+        top5_pos = []
+        top5_neg = []
+        for s in sorted_strikes:
+            if len(top5_pos) < 5 and s[1] > 0:
+                top5_pos.append(s[0])
+            if len(top5_neg) < 5 and s[1] < 0:
+                top5_neg.append(s[0])
+            if len(top5_pos) >= 5 and len(top5_neg) >= 5:
+                break
+
+        top5_neg.reverse()
+
+        _ts = cs.get("timestamp", int(time.time()))
+        _dt = datetime.fromtimestamp(_ts, tz=timezone.utc).strftime("%Y-%m-%d %H:%M:%S") if isinstance(_ts, (int, float)) else datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+        _date = _dt[:10]
+        levels.append({
+            "id": cs.get("id", 0),
+            "ticker": ticker,
+            "chain_type": cs.get("chain_type", ""),
+            "period": cs.get("period", ""),
+            "spot": cs.get("spot", 0.0),
+            "timestamp": int(_ts) if isinstance(_ts, (int, float, str)) and str(_ts).isdigit() else int(time.time()),
+            "datetime": _dt,
+            "date": _date,
+            "pos1": float(top5_pos[0]) if len(top5_pos) > 0 else 0.0,
+            "pos2": float(top5_pos[1]) if len(top5_pos) > 1 else 0.0,
+            "pos3": float(top5_pos[2]) if len(top5_pos) > 2 else 0.0,
+            "pos4": float(top5_pos[3]) if len(top5_pos) > 3 else 0.0,
+            "pos5": float(top5_pos[4]) if len(top5_pos) > 4 else 0.0,
+            "neg1": float(top5_neg[0]) if len(top5_neg) > 0 else 0.0,
+            "neg2": float(top5_neg[1]) if len(top5_neg) > 1 else 0.0,
+            "neg3": float(top5_neg[2]) if len(top5_neg) > 2 else 0.0,
+            "neg4": float(top5_neg[3]) if len(top5_neg) > 3 else 0.0,
+            "neg5": float(top5_neg[4]) if len(top5_neg) > 4 else 0.0,
+        })
+
+    log.info("build_chain_levels: %d levels built", len(levels))
+    return levels
+
+
+
+if __name__ == "__main__":
+    main()

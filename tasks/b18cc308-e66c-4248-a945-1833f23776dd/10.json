@@ -1,0 +1,9 @@
+{
+  "id": "10",
+  "subject": "Criar script de validação campo a campo contra captures",
+  "description": "Script que lê capture da API, executa os cálculos do servidor atual, e compara cada campo numericamente",
+  "activeForm": "Criando validador campo a campo",
+  "status": "pending",
+  "blocks": [],
+  "blockedBy": []
+}

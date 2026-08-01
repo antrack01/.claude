@@ -1,0 +1,13 @@
+{
+  "id": "2",
+  "subject": "P1 — pair_captures.py + regressao_por_campo.py",
+  "description": "Parear orig/nosso por timestamp (Δt≤60s, Δspot≤½ step), Theil-Sen por campo, split cal/hold 65/35, gerar tools/calibration_<date>.json.",
+  "activeForm": "Construindo harness de calibração",
+  "status": "completed",
+  "blocks": [
+    "3"
+  ],
+  "blockedBy": [
+    "1"
+  ]
+}

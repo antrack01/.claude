@@ -1,0 +1,276 @@
+# PROMPT TÉCNICO — Claude Fable 5: Revisão, Correção sem viés e Finalização do projeto cboe_server + Gammetric NT8 híbrido
+
+> **Instrução de uso:** cole este prompt inteiro numa conversa com o Claude Fable 5
+> (perfil `claude-freemodel` → `cc.freemodel.dev`, modelo `claude-fable-5`). Anexe/
+> indique os arquivos listados na **Seção 4 — Referências obrigatórias**. O Fable 5
+> tem acesso ao disco: pode ler os caminhos diretamente.
+
+---
+
+## 1. PAPEL E MANDATO
+
+Você atuará como **arquiteto(a) de software sênior e engenheiro(a) quant especialista
+em microestrutura de mercado de opções e derivativos**, com rigor equivalente ao de
+equipes de Cboe DataShop, OPRA, CME Group Volatility/Gamma products e desks de
+market-making. Você recebe um projeto de engenharia real em estado intermediário,
+com uma base de código funcional, um kernel de convenções fechado, uma pilha de
+documentação abundante e contraditória, e um produto derivado (indicador NT8 híbrido)
+que precisa ser finalizado. Seu trabalho é **revisar com rigor acadêmico, resolver
+contradições com evidência, corrigir sem viés de confirmação e especificar/gerar** o
+código final.
+
+Três mandatos explícitos, nesta ordem de prioridade:
+1. **REVISAR** tudo que for possível do trabalho produzido até aqui (corpo de
+   correções, fórmulas, convenções, invariantes) e apontar erros que os testes não
+   pegaram.
+2. **VIABILIZAR e FINALIZAR** o projeto **Gammetric híbrido** (indicador NT8 que
+   consome os níveis do servidor).
+3. **CORRIGIR ou RECRIAR sem viés** o `cboe_server_v4.py` — ou **substituí-lo** por
+   uma nova geração `cboe_server_v?.py` baseada no kernel autoritativo.
+
+Regra de ouro: **nenhuma conclusão deve ser formulada de forma que sirva apenas para
+confirmar as convenções já adotadas no código.** Refute o que for refutável; confirme
+apenas com evidência numérica.
+
+---
+
+## 2. CONTEXTO DO PROJETO (estado atual, 31/Jul/2026)
+
+**Tese central:** a API GexBot (hoje offline) é um **motor de agregação em escala
+comprimida**, não de precificação. Os bugs históricos da nossa réplica
+(`cboe_server_v2/v3/v4`) eram de **unidade/sinal/perspectiva**, não de Black-Scholes.
+A arquitetura alvo gira em torno de um kernel puro `core/conventions.py` (fonte única
+compilável — `test_no_magic_signs.py` quebra o build se outro arquivo tiver literais
+de convenção).
+
+**Estado da Fase 1 (27/Jul, FECHADA E ACEITA, 70 testes):**
+- `GEX_SPOT_EXPONENT = 2` [CALIBRADO] — revertido de 1; b=2 acerta razão cross-ticker
+  (~8% erro), b=1 erra 45×. Premissa antiga de OI invertida refutada (NDX tem 112×
+  MENOS OI que QQQ).
+- `CONTRACT_MULT_AGGREGATE = 1.0` (×100 só em orderflow). `EXPOSURE_NORMALISER`
+  INDETERMINADO (sentinela que FALHA em runtime sem `allow_uncalibrated=True`).
+  `VANNA_VOL_INCREMENT=0.01` NÃO VALIDADO (`vanna_charm_unvalidated=True`).
+  `STATE_FACTOR=0.25` REFUTADO como constante.
+- Basis NDX→NQ **ADITIVO** (resíduo único mod 5, passos 5/10/25).
+  `SUPPORTED_TICKERS={NQ_NDX,NDX,QQQ}` allowlist que barra em runtime.
+- Array opaco `[b0,b1,b2]` = `opaque_0/1/2` — **PROIBIDO nomear com semântica**.
+  `val1/val2` = IV (100% em 63.881 strikes).
+- Liquidez zero-gamma = **UNIÃO (OR)**, nunca interseção.
+- Sinal dealer: GEX call=+1/put=−1; DEX call=−1/put=+1; **VANNA (R3) call=+1/put=−1**;
+  CHARM call=+1/put=−1. **R5**: charm denominador `2T` (não `2√T`).
+- Padrão de proveniência obrigatório: `[CALIBRADO]` (data/n/corpus/evidência/refutado/
+  revisar-se) vs `[DERIVADO]`.
+
+**Produto derivado em espera:** addon NT8 híbrido — greenfield (não fork literal),
+5 componentes (`LevelFileSource → LevelStore → ZoneLifecycleClassifier →
+GammetricRenderer → AuditLog`), consumindo arquivo de níveis emitido pelo produtor
+`validador_pregao.py --emit-levels-txt`.
+
+---
+
+## 3. NOVIDADE: RELATÓRIO CONSOLIDADO DE VARREDURA (leia PRIMEIRO)
+
+Foi feita em 31/Jul/2026 uma **varredura exaustiva** (5 agentes paralelos) de toda a
+documentação e código. O resultado consolidado está em:
+
+**📌 `D:\SPECT\segundo-cerebro\memory\sessions\sessao-31jul2026-varredura-correcoes.md`**
+**(~26 KB — AUTORITATIVO. Leia por completo antes de qualquer outra coisa.)**
+
+Ele contém, entre outros:
+- **Parte 1** — as 8 correções numeradas do CHANGELOG 23–24/Jul (0: ratio diário;
+  1: streak Barchart; 2: filtro 0DTE; 3: sinal vanna; 4: diagnóstico DTE; 5: chamada
+  duplicada; 6: fórmula GEX/DEX `spot²` com CONTRACT_MULT=1.0; 7: Barchart arquivado).
+- **Parte 2** — tabela das constantes definitivas do `conventions.py` (com status).
+- **Parte 3** — os achados do Opus 5 que mudam o desenho: fator 41,16
+  (`zero_gamma_NQ = zero_gamma_QQQ × 41,16`), dois zero_gamma diferentes (API
+  autoritativo vs cumsum quebrado), `state_*` fabricadas em 3 camadas (artefato
+  auto-confirmante), Caminho A do EXPOSURE_NORMALISER, semântica do array opaco
+  (histórico defasado em grade ~300 s), BASIS 900→300, renomeação de prefixos,
+  `Period.ONE` refutado.
+- **Parte 4** — 7 defasagens entre documentação e `conventions.py` arquivado.
+- **Parte 5** — **10 CONTRADIÇÕES entre documentos** que o novo servidor precisa
+  decidir explicitamente.
+- **Parte 6** — 10 problemas conhecidos ativos no `cboe_server_v3.py`.
+- **Parte 7** — o contrato (17 requisitos) para o novo `cboe_server_v?.py`.
+
+Use o relatório como **fonte de verdade consolidada** e como checklist de verificação.
+Cada afirmação que você fizer deve poder ser rastreada até ele, ao `conventions.py`,
+ou ao corpus de captures.
+
+---
+
+## 4. REFERÊNCIAS OBRIGATÓRIAS (leia na ordem)
+
+Hierarquia de autoridade declarada no próprio projeto:
+`conventions.py` (Fase 1, 27/Jul) > `RESOLUCAO-FINAL-SECAO8.md` > `ARCHITECTURE_rev2.md`.
+O relatório de varredura (item 0) prevalece sobre todos para estado consolidado.
+
+0. **📌 `D:\SPECT\segundo-cerebro\memory\sessions\sessao-31jul2026-varredura-correcoes.md`**
+   — relatório consolidado de varredura (AUTORITATIVO, leia primeiro).
+
+1. **`D:\SPECT\GBX-ORIGIN-V3\Análises projeto cboe\Opus 5\conventions.py`** (~21 KB)
+   — kernel autoritativo, fonte única compilável. Todas as constantes e sinais.
+   ⚠️ Contém 2 defasagens conhecidas: `BASIS_MAX_AGE_S=900` (decisão da sessão: 300)
+   e `OPAQUE_TRIPLE_SEMANTICS="DESCONHECIDA"` (decisão da sessão: histórico defasado
+   300 s). Corrija se concordar com a evidência.
+
+2. **`D:\SPECT\GBX-ORIGIN-V3\Análises projeto cboe\cboe_server_next-referencia-consolidada-29jul.md`**
+   (~48 KB) — documento consolidado autoritativo do projeto cboe_server_next.
+
+3. **`D:\SPECT\GBX-ORIGIN-V3\Análises projeto cboe\Opus 5\RESOLUCAO-FINAL-SECAO8.md`**
+   — resolução dos 8 itens (expoente, vanna/charm, state, array opaco, SPX,
+   ingest/cboe.py validado ao vivo).
+
+4. **`D:\SPECT\GBX-ORIGIN-V3\Análises projeto cboe\Opus 5\ARCHITECTURE_rev2.md`**
+   — arquitetura da rev.2. ⚠️ Contém decisão superada: defende expoente 1. Não seguir.
+
+5. **`D:\SPECT\GBX-ORIGIN-V3\Análises projeto cboe\Opus 5\nt8-gammetric-hibrido-fechamento-itens-1-4.md`**
+   — decisões definitivas do addon NT8 híbrido (itens 1–4; schema JSON do arquivo de
+   níveis fechado).
+
+6. **`D:\SPECT\GBX-ORIGIN-V3\Análises projeto cboe\Opus 5\Projeto Opus Indicador.txt`**
+   (~110 KB, 1.322 linhas) — a conversa completa com o Opus 5 sobre o addon. Leia em
+   trechos; foque nos achados técnicos e no schema, não no scaffolding NT8.
+
+7. **`D:\SPECT\GBX-ORIGIN-V3\Análises projeto cboe\cboe_server_v4 - Copia.txt`**
+   — entry-point da v4 (injeção de porta 8082 + carrega v3). Não é servidor de verdade.
+
+8. **`D:\SPECT\GBX-ORIGIN-V3\Análise claude opus 5.txt`** — análise crítica do Opus 5
+   sobre o projeto (fator 1e-4 $MM, refutações R3/R5/VEX, runbook).
+
+9. **`D:\SPECT\GBX-ORIGIN-V3\Análises projeto cboe\api-gexbot-referencia.md`**
+   — referência técnica completa da API (formatos, campos, tipos, fórmulas, histórico).
+
+10. **Servidores atuais** (base para a nova geração):
+    - `D:\SPECT\RTI-Local\novo-servidor\barchart_integration\cboe_server_v3.py` (3.328 linhas — canônico)
+    - `D:\SPECT\RTI-Local\novo-servidor\barchart_integration\cboe_server_v4.py` (entry point)
+    - `D:\SPECT\RTI-Local\novo-servidor\barchart_integration\cboe_server_v2_modificado.py` (variante Barchart)
+11. **CORRIGIDOS (NÃO são duplicados — cadeia incremental):**
+    - `D:\SPECT\RTI-Local\novo-servidor\ATUALIZAÇÕES\cboe_server_v2_barchart_CORRIGIDO.py` (base, fixes 1–5)
+    - `D:\SPECT\RTI-Local\novo-servidor\ATUALIZAÇÕES\cboe_server_v2_barchart_CORRIGIDO (1).py` (+ fix 0 ratio diário)
+    - `D:\SPECT\RTI-Local\novo-servidor\ATUALIZAÇÕES\cboe_server_v2_barchart_CORRIGIDO (2).py` (+ fix 6 fórmulas spot² + fix 7 Barchart arquivado)
+12. **Opções de leitura complementar** (conforme necessário): `LEVANTAMENTO-DADOS.md`,
+    `TRIAGEM-CAPTURA-AMANHA.md`, `addendum-opus5-corpus-final.md`, `teste_caminho_a_*`,
+    `resultado_caminho_aprime.csv`, CSVs de corpus em `Opus 5\csv\`.
+
+---
+
+## 5. TAREFAS — TRÊS ENTREGÁVEIS
+
+### Tarefa A — REVISÃO COMPLETA E RESOLUÇÃO DE CONTRADIÇÕES
+
+1. Leia o relatório de varredura (item 0) e **valide/refute cada item** com evidência
+   própria quando conseguir checá-la (formulas, código, invariantes). Não aceite
+   acriticamente.
+2. **RESOLVA as 10 contradições da Parte 5 do relatório** com argumentação técnica
+   explícita. Para cada uma, responda: qual lado está certo, com qual evidência, e o
+   que o novo servidor deve fazer. As contradições são:
+   1. zero_gamma: cumsum+clamp vs cruzamento de perfil por strike (contraste de regime).
+   2. inner array chain_strikes: call/put/dex vs priors GEX por volume [1,5,10,15,30 min].
+   3. NetValue [−200,200]: manter vs remover (não-estacionário).
+   4. zgr/o_* janela: all-DTE vs "one = próxima expiração".
+   5. Vanna sign: R3 call=+1/put=−1 vs falso dilema do Opus 5.
+   6. Charm: R5 `−γ·d2·OI/(2T)` vs dimensionalmente incorreto do Opus 5.
+   7. VEX: Δσ=0.01 vs ×(−IV_strike).
+   8. Expoente spot: já resolvido = 2 (confirme).
+   9. Perspectiva agg: dealer (`_DEALER_SIGN`) vs cliente/flow.
+   10. state: classic×0.25 refutado (já resolvido — confirme).
+3. **Audite `conventions.py`** contra as defasagens da Parte 4 do relatório
+   (BASIS 300, OPAQUE [CALIBRADO], docs do expoente) e proponha o diff.
+4. Apresente uma **matriz de decisões** (tabela) com: tema, decisão recomendada,
+   evidência, impacto, e o que seria necessário para refutar a decisão.
+
+### Tarefa B — CORRIGIR/RECRIAR o `cboe_server_v?.py` SEM VIÉS
+
+Com base no relatório (Parte 7 = contrato de 17 requisitos) + `conventions.py` +
+correções 0–7 do CHANGELOG:
+
+1. **Recomende o nome** da nova geração (`cboe_server_v5.py`? `cboe_server_next.py`?
+   manter v4?) justificando — e decida se é um patch do v4 ou reescrita.
+2. **Produza a especificação técnica completa** do novo servidor: arquitetura de
+   módulos, funções-chave, fórmulas exatas (GEX/DEX/VEX/CEX/zero_gamma), schema de
+   saída (orderflow/classic_majors/state_majors/chain_strikes/greeks_strikes/
+   chain_levels/greeks_majors), tratamento de degenerados, runbook de degradação.
+3. Incorpore **todos os requisitos duros**: `require_supported_ticker()` no ponto de
+   entrada; `zero_gamma` da API como autoritativo + `zero_gamma_recomputed` +
+   discrepância (NUNCA clamp→spot; emitir `None`+degraded); remover colunas `state_*`
+   das 3 camadas; `computed_in` obrigatório + `price_space` + `basis.refresh_period_s`
+   + `flags.degraded` + `flags.vanna_charm_unvalidated` + `history`; `sum_gex_oi` no
+   CSV; `0.0` como sentinela de ausência → emitir `None`; serializar `b0..b4`/
+   `b0..b2` com zeros isolados = Absent; renomeação `vol0_*/oifull_*/oi0_*`;
+   `Period.ONE` fora do enum; ratio congelado 1×/dia; GEX `γ·OI·S²·0.01` com
+   `CONTRACT_MULT=1.0`; filtro de liquidez UNIÃO com constante `DEFAULT_LIQUIDITY`;
+   normalizador `exposure_normaliser(ticker, dte, session_time)` (sentinela falha
+   ruidosa); reaplicar correção B2-C (excluir `*_gamma_is_bs` do vanna/charm).
+4. **Escreva o código** do novo `cboe_server_v?.py` (se o escopo permitir em uma
+   resposta, ou um esqueleto completo com as funções críticas implementadas).
+5. **Lista de riscos e o que falta validar** (ex.: validação GEX/DEX contra captures
+   reais — a do CHANGELOG foi sintética).
+
+### Tarefa C — FINALIZAR o GAMMETRIC HÍBRIDO (NT8)
+
+1. **Responda às 3 perguntas do Opus 5** que destravam as fases 2–4 do addon:
+   (a) aceita `regime(sinal)+price_space+chave{family,side,basis,chain,period}`?
+   (b) aceita `ZoneLifecycleState {Pinned,Drifting,Jumped,Conditional,Stale}` no lugar
+   de Building/Stable/Unwinding?
+   (c) greenfield vs fork literal do repo `gamma-vanna-charm`?
+   (A decisão arquitetural já está no `nt8-gammetric-hibrido-fechamento-itens-1-4.md`
+   — item 4 — "não fazer fork literal"; confirme e detalhe.)
+2. **Especifique o schema JSON final** do arquivo de níveis (já fechado no documento
+   do item 4, mas consolide): `price_space`, `basis{value,freshness,age_s,
+   refresh_period_s}`, `computed_in` (obrigatório no zero_gamma por causa do fator
+   41,16), `regime{gex_vol_sign,gex_oi_sign}`, `flags{degraded,
+   vanna_charm_unvalidated}`, `zero_gamma_recomputed`, `zero_gamma_discrepancy_pct`,
+   `history` (5–10 leituras por nível), chave `{family,side,basis,chain,period}`.
+3. **Detalhe a implementação dos 5 componentes** com foco no produtor:
+   `LevelFileSource` (watcher + parse + validação estrita, rejeição ruidosa),
+   `LevelStore`, `ZoneLifecycleClassifier` (posicional, nunca magnitude),
+   `GammetricRenderer`, `AuditLog` (SQLite append-only).
+4. **Produtor**: confirme o papel de `validador_pregao.py --emit-levels-txt` e o que
+   precisa mudar nele para emitir o schema consolidado (incl. `sum_gex_oi` no
+   flattener, sem colunas `state_*` fabricadas, `None` em vez de 0).
+5. **Plano de fases 2–4** com marcos verificáveis e testes.
+
+---
+
+## 6. REGRAS DURAS (não negociáveis)
+
+- **Nunca** forçar `zero_gamma = spot` (clamp é fabricação); emitir `None` + degraded.
+- **Nunca** usar `0.0` como default silencioso para campo numérico — `0.0` é sentinela
+  de ausência (regra V8). Emitir `None`/omitir.
+- **Nunca** nomear o array opaco com semântica (`call/put/net`, `zero/one/full`,
+  `t0/t1/t2` são todos refutados). Repassar como `opaque_0/1/2`.
+- **Nunca** usar `STATE_FACTOR=0.25` em cálculo (refutado como constante; só no
+  classificador de discrepância).
+- **Nunca** reaplicar calibração 19.3× nem reatribuir `RATIO_NDX_QQQ_FALLBACK`
+  automaticamente (ratio é configuração 1×/dia).
+- **Nunca** reverter R3 (vanna call=+1/put=−1) ou R5 (charm denominador `2T`) sem
+  refutação empírica contra captures.
+- Sem suavização/EMA por padrão (mascara bugs de escala).
+- `EXPOSURE_NORMALISER` sem `allow_uncalibrated=True` deve FALHAR ruidosamente, nunca
+  default silencioso.
+- Preservar `test_no_magic_signs.py` (guarda estrutural contra literais ×100, ×0.25,
+  41.155, sinais inline).
+- Todo parâmetro calibrado carrega proveniência `[CALIBRADO]` com data/n/corpus/
+  evidência/refutado/revisar-se; `[DERIVADO]` só para identidade matemática ou
+  contrato verificado 100%.
+- MIT: preservar LICENSE/copyright/NOTICE do addon original; não chamar o produto de
+  "Gammetric" (marca de terceiro).
+
+---
+
+## 7. FORMATO DE ENTREGA
+
+1. **Resumo executivo** (15 linhas) — veredito da revisão + recomendação de nome do
+   servidor + status do addon.
+2. **Matriz de decisões** (Tarefa A) — tabela com as 10 contradições resolvidas.
+3. **Diff proposto para `conventions.py`** (defasagens) — concreto.
+4. **Especificação + código** do novo `cboe_server_v?.py` (Tarefa B).
+5. **Schema JSON final + plano de fases 2–4** do Gammetric híbrido (Tarefa C).
+6. **Lista de riscos/pendências** — o que depende de dados externos (ex.: overlap de 3
+   dias dos dois tickers para reforçar o expoente; captures pareadas da API para
+   validar magnitude vanna/charm; chain CBOE crua pareada por timestamp).
+
+Seja rigoroso, cite arquivo/linha quando fizer afirmações sobre código, e marque toda
+conclusão com proveniência `[CALIBRADO]`/`[DERIVADO]`/`[REFUTADO]`/`[INDETERMINADO]`.
+Não improvise números: se uma evidência não existe, diga que não existe.

@@ -1,0 +1,339 @@
+---
+name: barchart-integration
+description: Projeto técnico — integrar Barchart como fonte de dados CME (NQ futures options) no cboe_server_v2
+status: planejamento
+ultima-atualizacao: 2026-07-23
+versao: 1.0
+tags: [cboe-server-v2, barchart, cme, nq, options]
+---
+
+# Projeto Técnico: Integração Barchart → cboe_server_v2
+
+## 1. Visão Geral
+
+### 1.1 Problema
+O `cboe_server_v2` atualmente usa dados CBOE (QQQ ETF options + NDX index options) como proxy para NQ futures options. Isso exige scaling por ratio fixo (41.155) e calibração empírica (19.3× no zgr), produzindo dados que divergem da API GexBot original.
+
+### 1.2 Solução
+Substituir a fonte de dados NQ_NDX de CBOE (QQQ escalado) para **Barchart.com**, que fornece dados reais de opções de futuros NQ (CME).
+
+### 1.3 Critérios de Sucesso
+| Critério | Métrica | Atual | Alvo |
+|---|---|---|---|
+| sum_gex_oi NQ | Match API | -45M (354k× erro) | ~-2.600 |
+| zgr sem calibração | Match API | 19.3× calibração | <2× sem calibração |
+| zero_gamma | Erro vs API | 0.4% (QQQ scaling) | <0.2% (dados reais) |
+| Strikes count | # strikes | 144 (interpolado) | ~140 (reais NQ) |
+
+---
+
+## 2. Arquitetura
+
+### 2.1 Fluxo Atual (a ser modificado)
+
+```
+CBOE OpenBB
+  ├── QQQ chain ──→ prepare_chain() ──→ GEX/DEX/flows ──→ write_csv("QQQ") ✅ (mantido)
+  └── NDX chain ──→ prepare_chain() ──→ DEX/greeks ──→ scale_levels_to_nq() ──→ write_csv("NQ_NDX") ❌ (substituir)
+```
+
+### 2.2 Fluxo Futuro
+
+```
+CBOE OpenBB                          Barchart (via session autenticada)
+  ├── QQQ chain                          ├── NQ futures options chain
+  │   └── prepare_chain()                │   └── prepare_barchart_chain()
+  │       ├── GEX/DEX/flows              │       ├── GEX/DEX/flows (NQ real)
+  │       ├── write_csv("QQQ")           │       ├── DEX/greeks (NQ real)
+  │       └── chain_strikes QQQ          │       ├── chain_strikes NQ (real)
+  │                                      │       ├── write_csv("NQ_NDX")
+  │                                      │       └── ✅ SEM SCALING, SEM CALIBRAÇÃO
+  └── Spot NQ via yfinance
+      └── get_nq_spot() ──→ ratio dinâmico
+```
+
+### 2.3 Decisões de Arquitetura
+
+| Decisão | Escolha | Motivo |
+|---------|---------|--------|
+| **Manter CBOE para QQQ** | Sim | QQQ já funciona bem, não há necessidade de mudar |
+| **Barchart APENAS para NQ** | Sim | Onde há gap de dados reais |
+| **Sessão Barchart** | Compartilhada (singleton) | Evitar múltiplos logins Selenium |
+| **Refresh rate** | Manter 60s | Barchart é delayed; 60s é suficiente |
+| **Spot NQ** | YFinance + fallback bridge | Já implementado, independente do Barchart |
+
+---
+
+## 3. Plano de Implementação — Fases
+
+### Fase 0: Pré-requisitos ⏳ (estimado: 1 sessão)
+
+- [ ] **0.1** Decodificar símbolos Barchart para NQ front-month
+- [ ] **0.2** Verificar credenciais Barchart (expiradas? qual plano?)
+- [ ] **0.3** Testar sessão Selenium manualmente (login + cookies)
+- [ ] **0.4** Confirmar que Barchart retorna todos os campos necessários
+- [ ] **0.5** Mapear expirations (Barchart vs nosso formato)
+
+**Riscos:**
+- 🔴 Credenciais Barchart expiradas sem renovação → **Bloqueante**
+- 🟡 Símbolos Barchart mudam mensalmente (precisamos do front-month dinâmico)
+
+**Saída:** `barchart_session.py` funcional com login automatizado
+
+---
+
+### Fase 1: Core — `fetch_barchart_chain()` 🏗️ (estimado: 1-2 sessões)
+
+- [ ] **1.1** Criar `fetch_barchart_chain(symbol, expiration, session)` → pd.DataFrame
+- [ ] **1.2** Criar `prepare_barchart_chain(df_raw)` → pd.DataFrame (formato compatível com nosso pipeline)
+- [ ] **1.3** Criar `BarchartSessionManager` (singleton com refresh de cookies)
+- [ ] **1.4** Validar saída: colunas, tipos, ranges vs CBOE
+
+**Arquivos:**
+- `D:\SPECT\RTI-Local\novo-servidor\barchart_client.py` — nova classe
+- `D:\SPECT\RTI-Local\novo-servidor\cboe_server_v2.py` — modificações mínimas
+
+**Testes de validação:**
+```python
+# 1. Estrutura
+assert "strike" in df.columns
+assert "option_type" in df.columns  # "call" / "put"
+assert "gamma" in df.columns
+assert df["strike"].dtype == float
+
+# 2. Range
+assert 20000 < df["strike"].max() < 35000  # NQ strikes
+
+# 3. Quantidade
+assert 100 < len(df) < 2000  # ~800 records típico
+```
+
+**Riscos:**
+- 🟡 Formato de strike do Barchart ("28,050.00C") precisa de parser cuidadoso
+- 🟡 N/A em campos deep OTM (bid=0, ask=0, volume=None)
+
+---
+
+### Fase 2: Integração no Ciclo 🔄 (estimado: 1 sessão)
+
+- [ ] **2.1** Substituir `fetch_cboe_chain("NDX")` por `fetch_barchart_chain()` no ciclo NQ
+- [ ] **2.2** Remover `scale_levels_to_nq()` do caminho NQ (dados já são NQ!)
+- [ ] **2.3** Ajustar `_scale_chain_strikes_nq()` — NÃO escalar strikes (já são NQ)
+- [ ] **2.4** Remover calibração 19.3× do zgr/zcvr para NQ
+- [ ] **2.5** Remover sobrescrita QQQ proxy para gexoflow (NQ terá bid/ask reais)
+- [ ] **2.6** Atualizar `write_csv()` com spot real NQ
+
+**Alterações no `fetch_and_write()`:**
+
+```python
+# ANTES (atual)
+try:
+    df_raw_ndx, spot_ndx = fetch_cboe_chain("NDX")        # ← CBOE
+    df_ndx = prepare_chain(df_raw_ndx, spot_ndx)
+    ...
+    flow_nq[_ck] = flow_nq[_ck] / 19.3                     # ← calibração
+    flow_nq[_ck] = _qqq_cache["flow"][_ck]                 # ← QQQ proxy
+except Exception:
+    ...QQQ scaling fallback...
+
+# DEPOIS (proposto)
+try:
+    df_raw_nq = fetch_barchart_chain(nq_symbol, expiration, session)  # ← Barchart
+    df_nq = prepare_barchart_chain(df_raw_nq)
+    spot_nq = get_nq_spot(spot_qqq)                                    # ← yfinance real
+    # SEM scaling, SEM calibração, SEM QQQ proxy
+except Exception:
+    ...fallback para QQQ scaling atual...
+```
+
+**Riscos:**
+- 🔴 Barchart offline → manter fallback completo (QQQ scaling)
+- 🟡 bid/ask do Barchart podem ser menos confiáveis que CBOE para classificação
+
+---
+
+### Fase 3: Calibração e Validação 📊 (estimado: 1-2 sessões)
+
+- [ ] **3.1** Comparar saída contra captures da API GexBot (8108 captures)
+- [ ] **3.2** Comparar sum_gex_oi NQ vs API (alvo: ~-2.600)
+- [ ] **3.3** Comparar zgr sem calibração (esperado: <2× da API)
+- [ ] **3.4** Validar chain_strikes com ladder NT (visual)
+- [ ] **3.5** Validar greeks_strikes (gamma, delta, vanna, charm)
+- [ ] **3.6** Rodar `captura_dupla.py --compare` com Barchart como fonte
+
+**Critérios de Aceitação da Fase 3:**
+
+| Métrica | Tolerância | Status |
+|---|---|---|
+| sum_gex_oi NQ | ±50% do API | ❌ Pendente |
+| zgr magnitude | <3× do API (sem calibração) | ❌ Pendente |
+| zero_gamma erro | <0.5% | ❌ Pendente |
+| chain_strikes # | 130-150 strikes | ❌ Pendente |
+| NT ladder renderiza | ✅ Visual | ❌ Pendente |
+
+---
+
+### Fase 4: Estabilização e Documentação 📝 (estimado: 1 sessão)
+
+- [ ] **4.1** Testar 1 hora ininterrupta em mercado aberto
+- [ ] **4.2** Verificar memory leak (sessão Chrome, dataset size)
+- [ ] **4.3** Documentar procedimento de renovação de credenciais
+- [ ] **4.4** Atualizar `api-gexbot-referencia.md` com nova fonte
+- [ ] **4.5** Criar script de health check do Barchart
+- [ ] **4.6** Remover código morto (calibração 19.3, QQQ scaling NQ)
+
+---
+
+## 4. Estrutura de Arquivos
+
+```
+D:\SPECT\RTI-Local\novo-servidor\
+├── cboe_server_v2.py              # Servidor (modificações mínimas)
+├── barchart_client.py             # [NOVO] Cliente Barchart (singleton)
+│   ├── BarchartSessionManager     # Gerencia sessão Selenium
+│   ├── fetch_barchart_chain()     # Fetch options chain
+│   └── prepare_barchart_chain()   # → formato padronizado
+├── captura_dupla.py               # Já existe (atualizar comparação)
+├── perfil_barchart/               # [NOVO] Perfil Chrome persistente
+│   └── ...                        # (criado pelo Selenium)
+└── .streamlit/
+    └── secrets.toml               # Credenciais Barchart (já existe nos dashboards)
+```
+
+---
+
+## 5. Estratégia de Fallback
+
+### 5.1 Hierarquia de Falhas
+
+```
+Barchart OK ✅
+  └── Dados NQ reais, sem calibração
+  └── chain_striks, greeks, flows direto
+
+Barchart FAIL ❌
+  └── QQQ scaling + NDX real (caminho ATUAL)
+  └── Calibração 19.3× ativada
+  └── QQQ proxy para gexoflow
+
+YFinance spot FAIL ❌
+  └── Ratio fixo 41.155
+
+Tudo FAIL ❌
+  └── CSV pré-carregado (dados estáveis)
+  └── Servidor continua servindo últimos dados
+```
+
+### 5.2 Código de Fallback (já parcialmente implementado)
+
+```python
+try:
+    df_nq = fetch_barchart_chain(...)
+    spot_nq = get_nq_spot(spot_qqq)  # yfinance + fallbacks
+    ndx_ok = True
+except BarchartAuthError:
+    log.warning("Barchart auth failed, using QQQ scaling fallback")
+    ndx_ok = False
+except BarchartDataError:
+    log.warning("Barchart data error, using NDX real fallback")
+    ndx_ok = False
+
+if ndx_ok:
+    # Dados NQ REAIS — sem scaling, sem calibração
+    write_csv("NQ_NDX", levels_nq, flow_nq, spot_nq, df_nq, greeks_nq)
+else:
+    # Fallback: QQQ scaling + NDX real (caminho atual)
+    ...
+```
+
+---
+
+## 6. Gestão de Riscos
+
+### 6.1 Riscos Técnicos
+
+| Risco | Probabilidade | Impacto | Mitigação |
+|---|---|---|---|
+| Barchart muda API | Baixa | Alto | Monitorar mudanças no endpoint; testes de integração semanais |
+| Selenium detectado | Média | Alto | Usar `undetected_chromedriver` + perfil persistente (já funciona) |
+| Cookie expira | Alta | Médio | SessionManager com refresh automático |
+| Rate limiting Barchart | Média | Médio | Respeitar intervalo entre requests (1-3s random) |
+| Símbolos mudam (roll) | Alta | Médio | Script para detectar front-month automaticamente |
+
+### 6.2 Riscos de Dados
+
+| Risco | Probabilidade | Impacto | Mitigação |
+|---|---|---|---|
+| OI/volume inconsistentes | Média | Alto | Comparar contra captures antes de remover fallback |
+| bid/ask N/A | Alta | Baixo | Usar last price ou mid quando bid/ask indisponível |
+| Dados delayed (10-15min) | Certo | Baixo | Refresh de 60s → delay aceitável para níveis |
+
+---
+
+## 7. Plano de Rollback
+
+### 7.1 Se algo der errado em produção:
+
+```bash
+# Rollback rápido: restaurar comportamento anterior
+git checkout -- cboe_server_v2.py           # reverter para versão estável
+
+# OU: desabilitar Barchart via variável de ambiente
+# (implementar flag USE_BARCHART=False)
+```
+
+### 7.2 Flag de Feature Toggle
+
+```python
+# No topo do cboe_server_v2.py
+USE_BARCHART = os.environ.get("USE_BARCHART", "0") == "1"
+
+# No ciclo NQ:
+if USE_BARCHART:
+    try_barchart_first()
+else:
+    use_legacy_scaling()
+```
+
+---
+
+## 8. Linha do Tempo (Estimativa)
+
+| Fase | Sessões | Depends On | Entrega |
+|---|---|---|---|
+| **Fase 0** — Pré-requisitos | 1 | — | Símbolos + credenciais OK |
+| **Fase 1** — `fetch_barchart_chain()` | 1-2 | Fase 0 | Pipeline Barchart → DataFrame |
+| **Fase 2** — Integração no ciclo | 1 | Fase 1 | NQ rodando com Barchart |
+| **Fase 3** — Calibração | 1-2 | Fase 2 | Validação contra API |
+| **Fase 4** — Estabilização | 1 | Fase 3 | Documentação + cleanup |
+
+**Total:** ~5-7 sessões (cada sessão = ~1-2h de trabalho focado)
+
+---
+
+## 9. Sessões e Progresso
+
+### Histórico de Sessões
+
+| Sessão | Data | Foco | Status |
+|--------|------|------|--------|
+| — | 23/Jul | **Planejamento** | ✅ Documento criado |
+
+### Checklist de Progresso
+
+- [ ] **Fase 0** — 0/5 tarefas
+- [ ] **Fase 1** — 0/4 tarefas
+- [ ] **Fase 2** — 0/6 tarefas
+- [ ] **Fase 3** — 0/6 tarefas
+- [ ] **Fase 4** — 0/6 tarefas
+
+---
+
+## 10. Referências
+
+- [[cboe-server-v2]] — Documentação do servidor atual
+- [[api-gexbot-referencia]] — Referência da API GexBot
+- [[entry-swap-fix-23jul]] — Correção entry[1]/entry[2]
+- [[nt-bridge-spot-futuro]] — Pendência spot NT
+- `D:\SPECT\scripts\5dtenasdaq\apinq.py` — Exemplo de integração Barchart funcional
+- `D:\SPECT\scripts\dashboard-market-maker\apicme2.py` — Segundo exemplo funcional

@@ -1,0 +1,47 @@
+{
+  "state": "failed",
+  "detail": "API Error: 400 [400]: Error from provider (Console): Upstream request failed",
+  "tempo": "idle",
+  "inFlight": {
+    "tasks": 0,
+    "queued": 0,
+    "kinds": []
+  },
+  "output": null,
+  "children": null,
+  "linkScanOffset": 1044725,
+  "linkScanPath": "C:\\Users\\spect\\.claude\\projects\\C--Users-spect\\0a22cb4b-99c0-4af0-840b-4c66df2c0cfb.jsonl",
+  "template": "bg",
+  "respawnFlags": [
+    "--effort",
+    "high",
+    "--permission-mode",
+    "default",
+    "--model",
+    "opus"
+  ],
+  "bgIsolation": "none",
+  "providerEnv": {
+    "ANTHROPIC_DEFAULT_HAIKU_MODEL": "nvidia/minimaxai/minimax-m2.7",
+    "ANTHROPIC_DEFAULT_OPUS_MODEL": "oc/deepseek-v4-flash-free",
+    "ANTHROPIC_DEFAULT_SONNET_MODEL": "oc/big-pickle"
+  },
+  "sessionPermissionRules": {
+    "allow": [
+      "Read(//d/SPECT/ANÁLISES/ANALISE GAMMA/Project Gamma/RT  V3/RTNinja3/RetailTraderIndicators/**)",
+      "Read(//d/SPECT/ANÁLISES/ANALISE GAMMA/**)"
+    ],
+    "deny": []
+  },
+  "intent": "model/",
+  "name": "Solicitar resposta em português",
+  "nameSource": "auto",
+  "sessionId": "0a22cb4b-99c0-4af0-840b-4c66df2c0cfb",
+  "resumeSessionId": "0a22cb4b-99c0-4af0-840b-4c66df2c0cfb",
+  "daemonShort": "0a22cb4b",
+  "cwd": "C:\\Users\\spect",
+  "createdAt": "2026-07-16T19:42:19.588Z",
+  "updatedAt": "2026-07-16T20:16:16.122Z",
+  "firstTerminalAt": "2026-07-16T19:44:51.826Z",
+  "backend": "daemon"
+}

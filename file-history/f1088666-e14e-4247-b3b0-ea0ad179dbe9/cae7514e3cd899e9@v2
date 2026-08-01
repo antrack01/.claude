@@ -1,0 +1,65 @@
+using System;
+using System.Collections.Generic;
+
+namespace NinjaTrader.NinjaScript.Indicators
+{
+	public class GammaLevelRecordV3
+	{
+		// --- Identificação ---
+		public long Timestamp { get; set; }
+		public string DateTime { get; set; }
+		public string Date { get; set; }
+		public string Ticker { get; set; }
+
+		// --- Spot ---
+		public double Spot { get; set; }
+
+		// --- GEX Levels 0DTE ---
+		public double Z_MLGamma { get; set; }
+		public double Z_MSGamma { get; set; }
+
+		// --- GEX Levels All-DTE ---
+		public double O_MLGamma { get; set; }
+		public double O_MSGamma { get; set; }
+
+		// --- Walls 0DTE ---
+		public double Zero_MCall { get; set; }
+		public double Zero_MPut { get; set; }
+
+		// --- Walls All-DTE ---
+		public double One_MCall { get; set; }
+		public double One_MPut { get; set; }
+
+		// --- Flow GEX ---
+		public double GexOFlow { get; set; }
+		public double OneGexOFlow { get; set; }
+
+		// --- Flow Convexity ---
+		public double CrvOFlow { get; set; }
+		public double OneCrvOFlow { get; set; }
+
+		// --- Classic Majors ---
+		public double ZeroGamma { get; set; }
+		public double MajorPosVol { get; set; }
+		public double MajorNegVol { get; set; }
+		public double MajorPosOI { get; set; }
+		public double MajorNegOI { get; set; }
+		public double NetGexVol { get; set; }
+
+		// --- State Majors ---
+		public double StateZeroGamma { get; set; }
+		public double StateMajorPosVol { get; set; }
+		public double StateMajorNegVol { get; set; }
+		public double StateNetGex { get; set; }
+
+		// --- NOVO: Dados por Strike (Chain Strikes) ---
+		public List<StrikeLevelData> ClassicStrikes { get; set; }
+		public List<StrikeLevelData> StateStrikes { get; set; }
+
+		// --- NOVO: Dados por Strike (Greeks Strikes) ---
+		public List<StrikeLevelData> DeltaStrikes { get; set; }
+		public List<StrikeLevelData> GammaStrikes { get; set; }
+		public List<StrikeLevelData> VannaStrikes { get; set; }
+		public List<StrikeLevelData> CharmStrikes { get; set; }
+	}
+}

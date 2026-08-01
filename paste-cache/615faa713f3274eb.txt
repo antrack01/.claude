@@ -1,0 +1,36 @@
+:\Windows\System32>  curl "http://127.0.0.1:8081/indicator-api?action=data&tables=chain_strikes&ticker=NQ_NDX&last=4"
+{"status": "ok", "chain_strikes": []}
+PS C:\Windows\System32> python cboe_server_v2.py
+D:\SPECT\tools\python\python.exe: can't open file 'C:\\Windows\\System32\\cboe_server_v2.py': [Errno 2] No such file or directory
+PS C:\Windows\System32> cd D:\SPECT\RTI-Local\novo-servidor
+PS D:\SPECT\RTI-Local\novo-servidor>   python cboe_server_v2.py
+2026-07-20 12:08:49 [INFO] CSV_DIR: D:\SPECT\RTI-Local
+2026-07-20 12:08:49 [INFO] RATIO_NDX_QQQ_FALLBACK: 41.1550
+2026-07-20 12:08:49 [INFO] main: NQ_NDX — 32 records pré-carregados (data=2026-07-20)
+2026-07-20 12:08:49 [INFO] main: QQQ — 29 records pré-carregados (data=2026-07-20)
+2026-07-20 12:08:49 [INFO] fetch_and_write: iniciando loop (refresh=60s)
+2026-07-20 12:08:49 [INFO] Thread fetch_and_write iniciada (refresh=60s)
+2026-07-20 12:08:49 [INFO] Servidor HTTP em http://127.0.0.1:8081/indicator-api
+2026-07-20 12:08:49 [INFO] Endpoints disponíveis:
+2026-07-20 12:08:49 [INFO]   GET /indicator-api?action=validate
+2026-07-20 12:08:49 [INFO]   GET /indicator-api?action=data&tables=orderflow&ticker=QQQ
+2026-07-20 12:08:49 [INFO]   GET /indicator-api?action=data&tables=classic_majors&ticker=NQ_NDX
+2026-07-20 12:08:49 [INFO]   GET /indicator-api?action=poll&since_ts=X&tables=orderflow,classic_majors,state_majors,chain_strikes,greeks_strikes
+2026-07-20 12:08:49 [INFO]   GET /indicator-api?action=reload
+2026-07-20 12:08:49 [INFO] Pressione Ctrl+C para encerrar.
+2026-07-20 12:10:04 [INFO] Buscando chain CBOE para QQQ...
+2026-07-20 12:10:08 [INFO] Chain QQQ OK: 11734 linhas, spot=698.95
+2026-07-20 12:10:15 [INFO] prepare_chain: 5867 strike×exp combinações, DTEs únicos: [np.int64(0), np.int64(1), np.int64(2), np.int64(3), np.int64(4), np.int64(7), np.int64(8), np.int64(9), np.int64(10), np.int64(11), np.int64(14), np.int64(18), np.int64(25), np.int64(32), np.int64(39), np.int64(42), np.int64(60), np.int64(72), np.int64(88), np.int64(123), np.int64(151), np.int64(164), np.int64(179), np.int64(214), np.int64(242), np.int64(254), np.int64(332), np.int64(345), np.int64(424), np.int64(515), np.int64(550), np.int64(697), np.int64(879)]
+2026-07-20 12:10:21 [INFO] write_csv: OK  ticker=QQQ  spot=698.95  zero_gamma=704.44
+2026-07-20 12:10:28 [INFO] QQQ: spot=698.95  zero_gamma=704.44  z_mlg=700  z_msg=691  o_mlg=730  zgr=0.0  zcvr=0.0
+2026-07-20 12:10:28 [INFO] write_csv: OK  ticker=NQ_NDX  spot=28765.29  zero_gamma=28991.06
+2026-07-20 12:10:36 [INFO] NQ_NDX: spot=28765  ratio=41.1550  zero_gamma=28991
+2026-07-20 12:11:36 [INFO] Buscando chain CBOE para QQQ...
+2026-07-20 12:11:40 [INFO] Chain QQQ OK: 11734 linhas, spot=699.23
+2026-07-20 12:11:47 [INFO] prepare_chain: 5867 strike×exp combinações, DTEs únicos: [np.int64(0), np.int64(1), np.int64(2), np.int64(3), np.int64(4), np.int64(7), np.int64(8), np.int64(9), np.int64(10), np.int64(11), np.int64(14), np.int64(18), np.int64(25), np.int64(32), np.int64(39), np.int64(42), np.int64(60), np.int64(72), np.int64(88), np.int64(123), np.int64(151), np.int64(164), np.int64(179), np.int64(214), np.int64(242), np.int64(254), np.int64(332), np.int64(345), np.int64(424), np.int64(515), np.int64(550), np.int64(697), np.int64(879)]
+2026-07-20 12:11:54 [INFO] write_csv: OK  ticker=QQQ  spot=699.23  zero_gamma=703.64
+2026-07-20 12:12:02 [INFO] QQQ: spot=699.23  zero_gamma=703.64  z_mlg=700  z_msg=691  o_mlg=730  zgr=255.0  zcvr=2598.0
+2026-07-20 12:12:02 [INFO] write_csv: OK  ticker=NQ_NDX  spot=28776.81  zero_gamma=28958.43
+2026-07-20 12:12:09 [INFO] NQ_NDX: spot=28777  ratio=41.1550  zero_gamma=28958
+
+

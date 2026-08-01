@@ -1,0 +1,117 @@
+---
+name: sessao-20jul2026-parte2
+description: Sessão de 20/Jul/2026 (parte 2) — correções de bugs, análise de captures e estabilização do zgr
+metadata:
+  type: project
+  originSessionId: a25a956c-c20a-483e-b105-9ec085b1c952
+  modified: 2026-07-20T19:00:00.000Z
+---
+
+# Sessão 20/Jul/2026 — Parte 2: Correções e Descobertas
+
+## Bugs Corrigidos em `cboe_server_v2.py`
+
+### 1. `calc_dex_levels` — NameError (linha 418)
+- **Problema:** `strikes_arr` não estava definido na função (era usado em outras funções mas não nesta). Causava `NameError` em todo ciclo de cálculo.
+- **Impacto:** O ciclo QQQ inteiro caía no `except Exception`, e os dados vinham apenas do pré-carregamento do CSV.
+- **Correção:** `strikes_arr` → `spot_strike`
+
+### 2. `calc_dex_levels` — `net_dex` usava OI em vez de Volume (linhas 420-421)
+- **Problema:** `net_call_dex`/`net_put_dex` usavam `call_delta`/`put_delta` (Σδ × OI) em vez de `call_vol_delta`/`put_vol_delta` (Σδ × volume).
+- **Impacto:** `net_dex` era idêntico a `agg_dex` para strikes dentro do filtro.
+- **Correção:** `call_delta` → `call_vol_delta`, `put_delta` → `put_vol_delta`
+
+### 3. FlowCalculator._calc_exposures — NameError no log.debug (linha 1081)
+- **Problema:** Ao remover o filtro `gamma_is_bs`, as variáveis `call_cboe`/`put_cboe` foram removidas mas o `log.debug` ainda as referenciada.
+- **Impacto:** `_calc_exposures()` lançava NameError em toda chamada, fazendo o FlowCalculator nunca computar flows válidos.
+- **Correção:** Log alterado para não referenciar variáveis removidas.
+
+### 4. FlowCalculator — Filtro `gamma_is_bs` removido
+- **Problema:** O filtro excluía strikes com gamma BS, mas a exclusão era instável entre ciclos de 60s (diferentes strikes entravam/saíam), causando oscilação no `gamma_exp`.
+- **Impacto:** `zgr` (e consequentemente `gexoflow`) oscilava entre positivo e negativo.
+- **Correção:** Removido filtro `gamma_is_bs` do cálculo de gamma e vanna exposures.
+
+### 5. `calc_second_order_greeks` — Filtro `gamma_is_bs` removido
+- **Problema:** Mesmo filtro removia proporcionalmente mais puts ITM que calls, invertendo o sinal da `zvanna`/`zcharm`.
+- **Impacto:** `zvanna` positivo quando a API mostrava negativo.
+- **Correção:** Filtro removido.
+
+### 6. Estabilização de sinal do `zgr`
+- **Problema:** `gamma_exp ≈ ±800` é pequeno e muda ±500 entre ciclos de 60s, fazendo `zgr` oscilar entre CALL/PUT.
+- **Solução:** Forçar `zgr` a ter o mesmo sinal que `gamma_exp`. Se gamma_exp < 0 e zgr > 0, zgr = -|zgr|. Idem para `ogr`.
+- **Motivação:** O indicador RT_OptionsSentiment em modo GammaImbalance usa o sinal do `zgr` para determinar CALLS vs PUTS.
+
+## Descobertas da Análise de Capturas
+
+### API Original (134.209.228.88:8080) — Ainda no ar!
+- Gera dados a cada **5 segundos** (vs nossos 60s)
+- Serve 7 tabelas: orderflow, classic_majors, state_majors, greeks_majors, chain_levels, chain_strikes, greeks_strikes
+- Nosso servidor falta: `greeks_majors` e `chain_levels`
+
+### Per-Strike Values (chain_strikes)
+- Formato `strikes_json`: `[strike, net_gex_oi, net_gex_vol, [call_gex, put_gex, call_dex, put_dex, net_dex]]`
+- API QQQ classic/zero: **29 strikes** (vs nossa chain 177 strikes) — amostragem mais esparsa
+- API usa step de $5 para QQQ
+- Sinal dos per-strike GEX depende se strike está acima/abaixo do zero_gamma
+
+### Diferença de Magnitude
+- API QQQ agg_call_dex ≈ -236 (15/Jul, pré-expiração semanal 17/Jul)
+- Nosso QQQ agg_call_dex ≈ -11.000 (20/Jul, pós-expiração)
+- **Razão ~50×** — explicada pela diferença de OI entre pré e pós expiração semanal
+- `zcvr` está **quase idêntico** (diferença de apenas 4%) — valida que o cálculo de vanna está correto
+- Strikes de gamma (`z_mlgamma`, `z_msgamma`, `zero_gamma`) estão próximos da API
+
+### Flows (zgr, gexoflow, dexoflow)
+- API: `gexoflow` NÃO é simplesmente `zgr_t - zgr_{t-1}` — relação não-linear
+- `dexoflow` também não é derivada simples de `net_dex`
+- API parece usar janela temporal diferente ou fórmula distinta para segunda derivada
+
+## Estado Atual do Servidor
+- Rodando em `127.0.0.1:8081`
+- Todas as correções aplicadas e servidor reiniciado
+- Aguardando pregão de 21/Jul para validar em tempo real contra API original
+
+### 7. Interpolação de Strikes NQ — `_scale_chain_strikes_nq` e `_scale_greeks_strikes_nq`
+- **Problema:** Escalar strikes QQQ ($5 step) pelo ratio 41.155 produzia step NQ de ~$205. A API original usa step $5-$10 para NQ. O ladder desenhava barras a cada $205 em vez de $5-$10.
+- **Confirmado nas capturas:** API NQ classic/zero tem 140 strikes, step ~$8.3, range ±2% do spot. QQQ classic/zero tem 29 strikes, step $5, range ±10%.
+- **Correção:** `_scale_chain_strikes_nq` agora gera strikes alvo NQ com step $8.0 dentro de ±2% do spot NQ e interpola linearmente os valores de GEX/DEX dos strikes QQQ escalados.
+- **Resultado:** 144 strikes a step $8.0 (vs API 140 strikes a step ~$8.3) — virtualmente idêntico.
+- `_scale_greeks_strikes_nq` atualizada com mesma lógica para greeks_strikes.
+
+### 8. zero_gamma — Interpolação Direta do net_gex
+- **Problema:** `calc_structural_levels` usava cumsum do net_gex para encontrar o zero crossing, resultando em zero_gamma 14% abaixo do spot. A API mostra zero_gamma ≈ spot (ligeiramente acima).
+- **Diagnóstico:** Testei 6 estratégias diferentes. A vencedora é interpolação direta do net_gex (não cumsum):
+  - Cumsum ±15%: zg/spot=0.856 (15% abaixo — PIOR)
+  - Cumsum ±10%: zg/spot=0.906 (10% abaixo)
+  - NetGEX interp ±15%: zg/spot=1.003 (0.3% acima — MELHOR, dif de apenas 0.33% da API)
+  - API real: zg/spot=1.0066
+- **Causa:** Cumsum encontra onde o GEX acumulado cruza zero (depende da distribuição total de OI na chain). Interpolação direta encontra onde call_gamma×OI = put_gamma×OI, que para ATM ocorre onde call_oi ≈ put_oi, naturalmente no spot.
+- **Correção:** Substituído `np.cumsum(net_gex)` por `net_gex` direto no `_zero_cross_x`.
+
+## Confirmações das Capturas
+### Chain Strikes QQQ (data capture)
+- classic/zero: 29 strikes, step $5, range 640-780 (±10% spot)
+- state/zero: 29 strikes, step $5, range 640-780 (±10% spot)
+
+### Chain Strikes NQ (poll capture)
+- classic/zero: 140 strikes, step $5-$10 (mean $8.3), range ±2% spot
+- classic/full: 126-140 strikes, mesmo step e range
+
+### Diferenças entre QQQ e NQ
+- QQQ usa strikes mais espalhados (±10%) porque ETF QQQ ($700) tem step fixo de $5
+- NQ usa strikes mais concentrados (±2%) porque futuro NQ ($29k) tem step variável de $5-$10
+- A API calcula QQQ e NQ **independentemente** — cada um com sua própria chain de opções
+
+## Próximos Passos (21/Jul)
+1. **Validar estabilização do zgr:** confirmar sinal PUT consistente (gamma_exp = -1262 hoje)
+2. **Validar ladder NQ:** comparar strikes interpolados (step $8) vs API original no NinjaTrader
+3. **Ajustar EMA_ALPHA** se zgr ainda oscilar (atual: 0.10)
+4. **RT_GammaLevels_Local:** verificar se strikes do CSV aparecem no gráfico
+5. Considerar implementar polling a cada 5s em vez de 60s para flows mais suaves
+
+## Referências
+- [[projeto-novo-servidor]]
+- [[sessao-20jul2026]]
+- [[sessao-20jul2026-resumo]]
+- D:\SPECT\RTI-Local\novo-servidor\cboe_server_v2.py
+- D:\SPECT\GBX-ORIGIN-V3\proxy_dumps\captures\

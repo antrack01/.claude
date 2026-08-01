@@ -1,0 +1,534 @@
+#!/usr/bin/env python3
+# -*- coding: utf-8 -*-
+"""
+validador_pregao.py
+====================
+Validador contínuo de pregão para o projeto cboe_server_next, rodando SEM a
+API de referência (indicador V3, indisponível desde 27/07/2026).
+
+Cobre os testes que NÃO dependem do indicador:
+  - k_hat        : escala absoluta via sum_gex_oi (corpus vs CBOE ao vivo) -- 1x/dia
+  - invariantes  : identidades de sinal e soma (HARD), a cada ciclo
+  - frozen_field : campo idêntico em N ciclos com spot se movendo
+  - scale_jump   : salto de escala sem movimento correspondente no spot
+  - sign_flip    : queda de sign_agreement do padrão call-/put+ numa janela
+  - zero_gamma   : crossing por sinal + regra de contraste de regime
+  - basis_window : acumula duração de captura contígua sem gap (pro limiar
+                   BASIS_MAX_AGE_S/BASIS_HARD_EXPIRY_S, hoje [ARBITRARIO])
+  - degraded     : marca e loga qualquer falha/latência de fonte
+
+NÃO é uma cópia do cboe_server_next (que pode nem existir em disco ainda) --
+é autocontido, usando exatamente as convenções já fechadas na Fase 1
+(core/conventions.py) e a derivação matemática confirmada:
+    GEX_SPOT_EXPONENT = 2   (confirmado por 2 caminhos independentes)
+    CONTRACT_MULT = 100.0 ; TO_MM = 1e-6 ; PCT_MOVE = 0.01 ; HOURS_PER_YR = 8760
+Se/quando o pacote cboe_server_next existir de fato, trocar as funções da
+seção "NUCLEO" por imports de core/greeks.py e core/exposure.py -- a
+interface (ChainSnapshot in, CycleResult out) foi desenhada pra isso.
+
+USO
+---
+    python validador_pregao.py --tickers NDX,QQQ --out-dir "D:\\SPECT\\GBX-ORIGIN-V3\\Teste Geral"
+                                --corpus-parquet "D:\\SPECT\\GBX-ORIGIN-V3\\Teste Geral"
+                                --interval 10 --end-time 17:00
+
+Agendar via iniciar-validacao-pregao.ps1 (Task Scheduler, Ter-Sex).
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import math
+import sys
+import time
+import traceback
+from collections import deque
+from dataclasses import dataclass, field, asdict
+from datetime import datetime, date
+from pathlib import Path
+from typing import Optional
+
+import urllib.request
+import urllib.error
+
+# ===========================================================================
+# NUCLEO — convenções confirmadas (Fase 1 + prova de razões independente)
+# ===========================================================================
+CONTRACT_MULT: float = 100.0
+TO_MM: float = 1e-6
+PCT_MOVE: float = 0.01
+HOURS_PER_YR: float = 365.0 * 24.0
+GEX_SPOT_EXPONENT: int = 2          # [CALIBRADO], confirmado 2026-07-27
+T_FLOOR_YEARS: float = 1.0 / (365.0 * 24.0 * 60.0 * 60.0)  # 1 segundo
+
+CBOE_URLS = {
+    "NDX": "https://cdn.cboe.com/api/global/delayed_quotes/options/_NDX.json",
+    "QQQ": "https://cdn.cboe.com/api/global/delayed_quotes/options/QQQ.json",
+}
+
+# limiares (ainda [ARBITRARIO -- ENGENHARIA], sob teste nesta captura)
+BASIS_MAX_AGE_S = 900.0
+BASIS_HARD_EXPIRY_S = 21600.0
+
+FROZEN_N_CYCLES = 6
+FROZEN_SPOT_MOVE_PCT = 0.10          # % — alarme se campo congelado E spot mexeu mais que isso
+SCALE_JUMP_LOG_RATIO = math.log(3.0)
+SIGN_WINDOW_MIN = 30
+SIGN_AGREEMENT_FLOOR = 0.6
+
+
+def _phi(x: float) -> float:
+    return math.exp(-0.5 * x * x) / math.sqrt(2.0 * math.pi)
+
+
+def _norm_cdf(x: float) -> float:
+    return 0.5 * (1.0 + math.erf(x / math.sqrt(2.0)))
+
+
+@dataclass
+class Greeks:
+    delta: float
+    gamma: float
+    vanna: float
+    charm: float
+
+
+def bs_greeks(spot: float, strike: float, tau_years: float, iv: float,
+              is_call: bool, rate: float = 0.0, div_yield: float = 0.0) -> Optional[Greeks]:
+    """BSM sobre o forward. Gamma/vanna SEM distinção call/put (lema de
+    paridade) -- é o próprio teste de regressão: se algum dia isso passar a
+    depender de is_call, algo quebrou a paridade."""
+    if iv is None or iv <= 0 or strike <= 0 or spot <= 0:
+        return None
+    tau = max(tau_years, T_FLOOR_YEARS)
+    sqrt_tau = math.sqrt(tau)
+    u = iv * sqrt_tau
+    disc_q = math.exp(-div_yield * tau)
+    fwd = spot * math.exp((rate - div_yield) * tau)
+    try:
+        d1 = (math.log(fwd / strike) + 0.5 * u * u) / u
+    except (ValueError, ZeroDivisionError):
+        return None
+    d2 = d1 - u
+    pdf = _phi(d1)
+    gamma = disc_q * pdf / (spot * u)
+    vanna = -disc_q * pdf * d2 / iv
+    charm_core = pdf * (d2 / (2.0 * tau) - (rate - div_yield) / u)
+    charm = disc_q * (charm_core + (div_yield * _norm_cdf(d1) if is_call
+                                     else -div_yield * _norm_cdf(-d1)))
+    delta = disc_q * _norm_cdf(d1) if is_call else -disc_q * _norm_cdf(-d1)
+    return Greeks(delta=delta, gamma=gamma, vanna=vanna, charm=charm)
+
+
+def exposures(g: Greeks, qty: float, spot: float, iv_for_vanna: float) -> dict:
+    """DEX/GEX/Vanna_ex/Charm_ex em $MM. Ver conventions.py + prova de
+    razões (Vanna_ex/GEX, Charm_ex/GEX) para a justificativa de cada fator."""
+    base = CONTRACT_MULT * TO_MM
+    dex = base * g.delta * qty * spot
+    gex = base * g.gamma * qty * (spot ** GEX_SPOT_EXPONENT) * PCT_MOVE
+    vanna_ex = base * g.vanna * qty * spot * (-iv_for_vanna)
+    charm_ex = base * g.charm * qty * spot / HOURS_PER_YR
+    return {"dex": dex, "gex": gex, "vanna_ex": vanna_ex, "charm_ex": charm_ex}
+
+
+# ===========================================================================
+# OSI parsing e fetch CBOE
+# ===========================================================================
+def parse_osi(symbol: str):
+    """'NDX260821C04000000' -> (root, date(2026,8,21), 'C', 4000.0)."""
+    i = 0
+    while i < len(symbol) and not symbol[i].isdigit():
+        i += 1
+    root = symbol[:i]
+    rest = symbol[i:]
+    yy, mm, dd = int(rest[0:2]), int(rest[2:4]), int(rest[4:6])
+    right = rest[6]
+    strike = int(rest[7:]) / 1000.0
+    yyyy = 2000 + yy
+    return root, date(yyyy, mm, dd), right, strike
+
+
+def fetch_cboe(ticker_key: str, timeout: int = 15) -> dict:
+    url = CBOE_URLS[ticker_key]
+    req = urllib.request.Request(url, headers={"User-Agent": "SPECT-validador/1.0"})
+    with urllib.request.urlopen(req, timeout=timeout) as resp:
+        raw = resp.read()
+    return json.loads(raw.decode("utf-8"))
+
+
+# ===========================================================================
+# Agregação por ciclo
+# ===========================================================================
+@dataclass
+class CycleResult:
+    ts_utc: str
+    ticker: str
+    spot: float
+    n_contracts: int
+    agg_call_dex: float
+    agg_put_dex: float
+    agg_dex: float
+    net_call_dex: float
+    net_put_dex: float
+    net_dex: float
+    agg_gex: float
+    zero_gamma: Optional[float]
+    n_crossings: int
+    data_quality: str = "NOMINAL"
+
+
+def build_cycle(ticker_key: str, payload: dict) -> CycleResult:
+    data = payload.get("data", payload)
+    spot = float(data.get("current_price") or data.get("close") or 0.0)
+    asof = data.get("timestamp") or datetime.utcnow().isoformat()
+    options = data.get("options", [])
+
+    call_dex = put_dex = 0.0
+    net_call_dex = net_put_dex = 0.0
+    agg_gex = 0.0
+    profile: dict[float, float] = {}
+    n_contracts = 0
+
+    for opt in options:
+        sym = opt.get("option")
+        if not sym:
+            continue
+        try:
+            _, expiry, right, strike = parse_osi(sym)
+        except Exception:
+            continue
+        iv = opt.get("iv")
+        oi = opt.get("open_interest") or 0
+        if not iv or oi == 0:
+            continue
+        tau_years = max((datetime.combine(expiry, datetime.min.time())
+                          - datetime.utcnow()).total_seconds(), 0.0) / (365.0 * 24.0 * 3600.0)
+        is_call = right == "C"
+        g = bs_greeks(spot, strike, tau_years, iv, is_call)
+        if g is None:
+            continue
+        exp = exposures(g, float(oi), spot, iv)
+        n_contracts += 1
+        agg_gex += exp["gex"]
+        profile[strike] = profile.get(strike, 0.0) + exp["gex"]
+        if is_call:
+            call_dex += exp["dex"]
+            net_call_dex += exp["dex"]
+        else:
+            put_dex += exp["dex"]
+            net_put_dex += exp["dex"]
+
+    zero_gamma, n_crossings = find_zero_gamma(profile, spot)
+
+    return CycleResult(
+        ts_utc=str(asof), ticker=ticker_key, spot=spot, n_contracts=n_contracts,
+        agg_call_dex=call_dex, agg_put_dex=put_dex, agg_dex=call_dex + put_dex,
+        net_call_dex=net_call_dex, net_put_dex=net_put_dex,
+        net_dex=net_call_dex + net_put_dex, agg_gex=agg_gex,
+        zero_gamma=zero_gamma, n_crossings=n_crossings,
+    )
+
+
+def find_zero_gamma(profile: dict[float, float], spot: float, k_window: int = 5):
+    """Cruzamento de sinal por strike (não cumsum), regra de contraste de
+    regime pra escolher entre cruzamentos múltiplos. Ver Analise_opus5 secao
+    4.5. Retorna (nivel|None, n_crossings)."""
+    if len(profile) < 4:
+        return None, 0
+    strikes = sorted(profile.keys())
+    crossings = []
+    for i in range(len(strikes) - 1):
+        s0, s1 = strikes[i], strikes[i + 1]
+        v0, v1 = profile[s0], profile[s1]
+        if v0 == 0.0 or v1 == 0.0 or (v0 < 0) == (v1 < 0):
+            continue
+        level = s0 + (s1 - s0) * (abs(v0) / (abs(v0) + abs(v1)))
+        crossings.append((level, i))
+    if not crossings:
+        return None, 0
+    if len(crossings) == 1:
+        return crossings[0][0], 1
+
+    def regime_contrast(idx: int) -> float:
+        lo = max(0, idx - k_window + 1)
+        hi = min(len(strikes), idx + 1 + k_window)
+        below = [profile[s] for s in strikes[lo:idx + 1]]
+        above = [profile[s] for s in strikes[idx + 1:hi]]
+        if not below or not above:
+            return -math.inf
+        return (sum(above) / len(above)) - (sum(below) / len(below))
+
+    best = max(crossings, key=lambda c: regime_contrast(c[1]))
+    return best[0], len(crossings)
+
+
+# ===========================================================================
+# Invariantes / alarmes de deriva
+# ===========================================================================
+def check_invariants(c: CycleResult) -> list[str]:
+    """HARD: falha aqui é bug, nao "regime de mercado"."""
+    problems = []
+    if abs((c.agg_call_dex + c.agg_put_dex) - c.agg_dex) > 0.02:
+        problems.append("IDENTIDADE_AGG_DEX_QUEBRADA")
+    if abs((c.net_call_dex + c.net_put_dex) - c.net_dex) > 0.02:
+        problems.append("IDENTIDADE_NET_DEX_QUEBRADA")
+    if c.agg_call_dex > 0.02:
+        problems.append("SINAL_CALL_DEX_POSITIVO")   # esperado <= 0 (perspectiva dealer, conventions.py)
+    if c.agg_put_dex < -0.02:
+        problems.append("SINAL_PUT_DEX_NEGATIVO")    # esperado >= 0
+    if c.n_contracts == 0:
+        problems.append("CICLO_SEM_CONTRATOS_VALIDOS")
+    return problems
+
+
+class DriftMonitor:
+    """FROZEN_FIELD, SCALE_JUMP, SIGN_FLIP -- processo conceitualmente
+    separado da cadeia de calculo (aqui: so nao influencia o calculo)."""
+
+    def __init__(self):
+        self.history: dict[str, deque] = {}
+        self.sign_window: deque = deque()
+
+    def observe(self, c: CycleResult) -> list[str]:
+        alerts = []
+        fields = {"agg_dex": c.agg_dex, "agg_gex": c.agg_gex,
+                  "zero_gamma": c.zero_gamma if c.zero_gamma is not None else float("nan")}
+        key = c.ticker
+        hist = self.history.setdefault(key, deque(maxlen=FROZEN_N_CYCLES))
+        prev = hist[-1] if hist else None
+        hist.append((c.spot, fields))
+
+        if prev is not None and len(hist) == FROZEN_N_CYCLES:
+            spot0 = hist[0][0]
+            spot_move_pct = abs(c.spot - spot0) / spot0 * 100.0 if spot0 else 0.0
+            if spot_move_pct > FROZEN_SPOT_MOVE_PCT:
+                for fname in fields:
+                    vals = [h[1][fname] for h in hist]
+                    if len(set(round(v, 6) for v in vals)) == 1:
+                        alerts.append(f"FROZEN_FIELD:{fname}")
+
+        prev_fields = prev[1] if prev else None
+        if prev_fields:
+            for fname, val in fields.items():
+                pval = prev_fields.get(fname)
+                if pval and val and pval != 0 and (val > 0) == (pval > 0):
+                    try:
+                        ratio = math.log(abs(val) / abs(pval))
+                        spot_prev = hist[-2][0] if len(hist) >= 2 else c.spot
+                        spot_move = abs(c.spot - spot_prev) / spot_prev if spot_prev else 0
+                        if abs(ratio) > SCALE_JUMP_LOG_RATIO and spot_move < 0.01:
+                            alerts.append(f"SCALE_JUMP:{fname}")
+                    except (ValueError, ZeroDivisionError):
+                        pass
+
+        now = time.time()
+        agree = 1 if (c.agg_call_dex <= 0 and c.agg_put_dex >= 0) else 0
+        self.sign_window.append((now, agree))
+        cutoff = now - SIGN_WINDOW_MIN * 60
+        while self.sign_window and self.sign_window[0][0] < cutoff:
+            self.sign_window.popleft()
+        if len(self.sign_window) >= 10:
+            rate = sum(a for _, a in self.sign_window) / len(self.sign_window)
+            if rate < SIGN_AGREEMENT_FLOOR:
+                alerts.append(f"SIGN_AGREEMENT_BAIXO:{rate:.2f}")
+        return alerts
+
+
+# ===========================================================================
+# Teste k_hat (pontual, 1x/dia) -- escala absoluta via sum_gex_oi
+# ===========================================================================
+def run_k_hat_test(corpus_parquet_dir: Optional[str], live_snapshot: dict,
+                    ticker_key: str, out_path: Path) -> Optional[dict]:
+    if not corpus_parquet_dir:
+        return None
+    try:
+        import pandas as pd  # import local: so necessario se o teste rodar
+    except ImportError:
+        _log_line(out_path, {"event": "K_HAT_SKIPPED", "reason": "pandas_ausente"})
+        return None
+
+    corpus_dir = Path(corpus_parquet_dir)
+    candidates = list(corpus_dir.glob("**/chain_strikes*.parquet"))
+    if not candidates:
+        _log_line(out_path, {"event": "K_HAT_SKIPPED", "reason": "sem_parquet_chain_strikes",
+                              "dir": str(corpus_dir)})
+        return None
+
+    df = pd.concat([pd.read_parquet(p) for p in candidates], ignore_index=True)
+    ticker_map = {"NDX": "NQ_NDX", "QQQ": "QQQ"}
+    df_t = df[df.get("ticker", "") == ticker_map.get(ticker_key, ticker_key)]
+    col = "sum_gex_oi" if "sum_gex_oi" in df_t.columns else None
+    if col is None or df_t.empty:
+        _log_line(out_path, {"event": "K_HAT_SKIPPED", "reason": "coluna_sum_gex_oi_ausente_ou_vazio"})
+        return None
+    published_sum_gex_oi = float(df_t[col].dropna().median())
+
+    data = live_snapshot.get("data", live_snapshot)
+    spot = float(data.get("current_price") or 0.0)
+    total_gex_oi_live = 0.0
+    for opt in data.get("options", []):
+        sym = opt.get("option")
+        if not sym:
+            continue
+        try:
+            _, expiry, right, strike = parse_osi(sym)
+        except Exception:
+            continue
+        iv = opt.get("iv")
+        oi = opt.get("open_interest") or 0
+        if not iv or oi == 0:
+            continue
+        tau_years = max((datetime.combine(expiry, datetime.min.time())
+                          - datetime.utcnow()).total_seconds(), 0.0) / (365.0 * 24.0 * 3600.0)
+        g = bs_greeks(spot, strike, tau_years, iv, right == "C")
+        if g is None:
+            continue
+        total_gex_oi_live += g.gamma * float(oi) * (spot ** GEX_SPOT_EXPONENT) * PCT_MOVE
+
+    if total_gex_oi_live == 0:
+        return None
+    k_hat = published_sum_gex_oi / (CONTRACT_MULT * TO_MM * total_gex_oi_live)
+    verdict = ("ESCALA_FECHA_1e-4" if 0.9 <= k_hat <= 1.1 else
+               "FATOR_DE_CONTAGEM_SUSPEITO" if 0.4 <= k_hat <= 2.5 else
+               "K_HAT_FORA_DE_FAIXA_ESPERADA")
+    result = {"event": "K_HAT_RESULT", "ticker": ticker_key, "k_hat": k_hat,
+              "published_sum_gex_oi": published_sum_gex_oi,
+              "n_corpus_rows": int(len(df_t)), "verdict": verdict}
+    _log_line(out_path, result)
+    return result
+
+
+# ===========================================================================
+# Logging / basis window / relatório final
+# ===========================================================================
+def _log_line(path: Path, obj: dict) -> None:
+    obj.setdefault("ts_utc", datetime.utcnow().isoformat())
+    with open(path, "a", encoding="utf-8") as f:
+        f.write(json.dumps(obj, ensure_ascii=False, default=str) + "\n")
+
+
+@dataclass
+class BasisWindowTracker:
+    """Acumula duracao de captura CONTIGUA (sem gap > 3x periodo nominal)
+    -- e o unico jeito de tirar BASIS_MAX_AGE_S/HARD_EXPIRY_S de
+    [ARBITRARIO] pra [CALIBRADO] sem precisar do indicador."""
+    nominal_period_s: float
+    last_ts: Optional[float] = None
+    contiguous_start: Optional[float] = None
+    max_contiguous_s: float = 0.0
+    gaps: list = field(default_factory=list)
+
+    def tick(self, now: float) -> None:
+        if self.last_ts is None:
+            self.contiguous_start = now
+        else:
+            gap = now - self.last_ts
+            if gap > 3 * self.nominal_period_s:
+                self.gaps.append(gap)
+                dur = self.last_ts - (self.contiguous_start or self.last_ts)
+                self.max_contiguous_s = max(self.max_contiguous_s, dur)
+                self.contiguous_start = now
+        self.last_ts = now
+
+    def finalize(self) -> dict:
+        if self.contiguous_start is not None and self.last_ts is not None:
+            dur = self.last_ts - self.contiguous_start
+            self.max_contiguous_s = max(self.max_contiguous_s, dur)
+        return {"max_contiguous_s": self.max_contiguous_s, "n_gaps": len(self.gaps),
+                "gaps_s": self.gaps,
+                "supera_BASIS_MAX_AGE_S": self.max_contiguous_s > BASIS_MAX_AGE_S}
+
+
+# ===========================================================================
+# Loop principal
+# ===========================================================================
+def parse_hhmm(s: str) -> tuple[int, int]:
+    hh, mm = s.split(":")
+    return int(hh), int(mm)
+
+
+def main():
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("--tickers", default="NDX,QQQ", help="subconjunto de NDX,QQQ")
+    ap.add_argument("--out-dir", required=True, help="diretorio de saida (logs JSONL + relatorio)")
+    ap.add_argument("--corpus-parquet", default=None, help="dir com chain_strikes*.parquet do corpus (para k_hat)")
+    ap.add_argument("--interval", type=int, default=10, help="segundos entre ciclos")
+    ap.add_argument("--end-time", default="17:00", help="HH:MM (hora local da maquina) para encerrar")
+    args = ap.parse_args()
+
+    tickers = [t.strip().upper() for t in args.tickers.split(",") if t.strip()]
+    out_dir = Path(args.out_dir)
+    out_dir.mkdir(parents=True, exist_ok=True)
+    today_str = datetime.now().strftime("%Y%m%d")
+    log_path = out_dir / f"validacao_{today_str}.jsonl"
+    end_hh, end_mm = parse_hhmm(args.end_time)
+    end_dt = datetime.now().replace(hour=end_hh, minute=end_mm, second=0, microsecond=0)
+
+    monitors = {t: DriftMonitor() for t in tickers}
+    basis_trackers = {t: BasisWindowTracker(nominal_period_s=args.interval) for t in tickers}
+    k_hat_done = {t: False for t in tickers}
+    n_cycles = {t: 0 for t in tickers}
+    n_problems = {t: 0 for t in tickers}
+    all_alerts: dict[str, list[str]] = {t: [] for t in tickers}
+
+    _log_line(log_path, {"event": "START", "tickers": tickers, "interval_s": args.interval,
+                          "end_time": args.end_time})
+
+    while datetime.now() < end_dt:
+        cycle_start = time.time()
+        for t in tickers:
+            try:
+                payload = fetch_cboe(t)
+            except (urllib.error.URLError, TimeoutError, Exception) as e:
+                _log_line(log_path, {"event": "DEGRADED", "ticker": t, "reason": str(e)})
+                continue
+
+            basis_trackers[t].tick(cycle_start)
+
+            try:
+                c = build_cycle(t, payload)
+            except Exception as e:
+                _log_line(log_path, {"event": "CYCLE_BUILD_ERROR", "ticker": t,
+                                      "error": str(e), "trace": traceback.format_exc()})
+                continue
+
+            n_cycles[t] += 1
+            _log_line(log_path, {"event": "CYCLE", **asdict(c)})
+
+            problems = check_invariants(c)
+            if problems:
+                n_problems[t] += 1
+                _log_line(log_path, {"event": "INVARIANT_VIOLATION", "ticker": t, "problems": problems})
+                all_alerts[t].extend(problems)
+
+            alerts = monitors[t].observe(c)
+            if alerts:
+                _log_line(log_path, {"event": "DRIFT_ALERT", "ticker": t, "alerts": alerts})
+                all_alerts[t].extend(alerts)
+
+            if not k_hat_done[t] and n_cycles[t] >= 2:
+                run_k_hat_test(args.corpus_parquet, payload, t, log_path)
+                k_hat_done[t] = True
+
+        elapsed = time.time() - cycle_start
+        time.sleep(max(0.0, args.interval - elapsed))
+
+    report = {"event": "END_OF_SESSION_REPORT", "date": today_str}
+    for t in tickers:
+        report[t] = {
+            "n_cycles": n_cycles[t],
+            "n_ciclos_com_problema": n_problems[t],
+            "pct_ciclos_ok": round(100.0 * (1 - n_problems[t] / n_cycles[t]), 2) if n_cycles[t] else None,
+            "alertas_unicos": sorted(set(all_alerts[t])),
+            "basis_window": basis_trackers[t].finalize(),
+        }
+    _log_line(log_path, report)
+    summary_path = out_dir / f"resumo_{today_str}.json"
+    with open(summary_path, "w", encoding="utf-8") as f:
+        json.dump(report, f, ensure_ascii=False, indent=2, default=str)
+
+    print(json.dumps(report, ensure_ascii=False, indent=2, default=str))
+
+
+if __name__ == "__main__":
+    main()

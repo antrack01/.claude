@@ -1,0 +1,166 @@
+# Plano — Re-validação & Re-calibração do `cboe_server_v3` contra a API GexBot (v3 → v4)
+
+## Contexto
+
+O objetivo do `cboe_server_v3.py` é **replicar o mais fielmente possível a API GexBot** consumida pelo NinjaTrader 8. Comparando 867 pares pareados `orig_*`/`nosso_*` de 24/Jul 2026, descobrimos que as atuais 2 constantes globais de escala (`SINT32_GEX_SCALE_QQQ=9`, `SINT32_DEX_SCALE_QQQ=113`) **não conseguem cobrir 6 escalas independentes** — e há **3 bugs de sinal/fórmula** que não são de escala.
+
+### Causas-raiz confirmadas (código + captures)
+
+| # | Causa (arquivo:linha) | Campos afetados | Tipo |
+|---|---|---|---|
+| **R1** | `calc_second_order_greeks` (`:2736`, `:2926`) **não recebe escala sint32** | zvanna(11×), ovanna(160×+sinal), zcharm(**766×**) | magnitude |
+| **R2** | `df_z = df.copy()` (`:1150`) → zgr==ogr e zcvr==ocvr idênticos pré-scale; diferenciação toda em `_flow_scales` (`:2776`, `:2909`) | zgr(33×), zcvr(175×) | magnitude |
+| **R3** | Convenção de sinal unificada call=-1/put=+1 — mas **não é flip universal**: teste empírico mostra `ocvr`=5% (invertido), mas `agg_call_dex`/`agg_put_dex`=100% (correto), e `zgr`/`zcvr`/`vanna`/`flows` = 32–69% **misto** (zero-cross estrutural difere) | ocvr, zcharm (inversos); zgr/zcvr/vanna/flows (estruturais) | sinal |
+| **R4** | `agg_dex` ainda 22× super após /113 — fator calibrado p/ QQQ, insuficiente p/ NQ_NDX | agg_dex | magnitude |
+| **R5** | charm usa `2·√T` em vez de BS-padrão `2·T` (`:1504`, `:1865`) | zcharm, ocharm | fórmula |
+| **R6** | 2 fatores globais tentam cobrir 6 escalas independentes | zgr, zcvr, ogr, ocvr, agg_dex, zvanna | magnitude |
+
+**Teste empírico de sinais** (já executado, 400 snapshots de 24/Jul, NQ_NDX):
+
+| Campo | % sinais concordantes | Veredito |
+|---|---|---|
+| agg_call_dex, agg_put_dex | 100% | sinal correto |
+| ocharm | 94.6% | sinal correto (só escala) |
+| ogr, net_dex, agg_dex | 81–88% | majoritariamente certo |
+| ocvr | 5.2% | **inversão sistemática** |
+| zcharm | 20% | invertido |
+| zgr, zcvr, ovanna, zvanna, gexoflow, dexoflow | 32–69% | **misto → zero-cross estrutural difere** |
+
+→ **Não existe "inverter tudo para holder"**. A solução deve ser **por-campo**: ganho empírico + flag de negação por métrica, com detecção explícita de campos "estruturais" (que precisam de fix de fórmula, não de escala).
+
+### Decisões do usuário
+1. **Branch separada** — calibração nova fica em branch/cópia; v3.1 em produção intocada; A/B lado-a-lado via porta diferente.
+2. **Critério de aceite = o mais próximo possível da API** — caminho tecnicamente mais correto, não o mais permissivo.
+3. **Sinal: teste isolado/determinístico** — decidir convenção por-campo a partir dos captures (já feito; alimenta o plano).
+4. **Escopo: adequado ao objetivo** (fase única completa, com cal/hold split anti-overfit).
+
+### Dados disponíveis (suficiência confirmada)
+- `captura_continua/2026-07-24`: **366 snapshots pareados** (dedup por `ts_orig`, 34 campos cada = 12.444 linhas). Cada `orig_*.json`/`nosso_*.json` contém histórico acumulado de orderflow (12/6 records NQ) — pareamento usa todos os records temporais, não só o último.
+- QQQ: **ORIG não serve QQQ** na captura ("QQQ: sem dados") → QQQ **in-calibrável** por este dataset; preservar fatores v3.1 atuais para QQQ, recalibrar só NQ_NDX.
+- `captura_continua/2026-07-23`: 697 orig (alguns órfãos) ✅ (holdout/cross-day OOS)
+- Pareamento por timestamp interno confirmado (Δt típico ~9s); ⚠️ **Δspot intrínseco ~137pts** (~0.5%, ~1% no zgr via S²) entre orig e nosso no mesmo ts (cada um fetcha em momento diferente). Por isso o teste de holdout usa **mediana do ratio (rel-dev)**, não erro absoluto.
+
+### 🚨 DESCOBERTA CRÍTICA (P1 executado, 25/Jul)
+Após regressão por-campo em 24/Jul (366 snaps NQ_NDX), a classificação empírica com teste de multiplicatividade (IQR/mediana < 2.0) + holdout anti-overfit:
+- **8 campos ALIGNED (scale escalar já resolve, todos gain≈1.0):** `o_mlgamma`, `o_msgamma`, `z_mlgamma`, `z_msgamma`, `one_mcall`, `one_mput`, `zero_mcall`, `zero_mput` → **níveis de strike (mpos/mneg/mcall/mput) batem 100% com a API, sem scale**. Comprovam que a comparação é válida.
+- **0 campos FLIPPED** puros.
+- **26 STRUCTURAL** (escala escalar NÃO resolve — precisa fix de fórmula estrutural, não scale). Inclui:
+  - `ogr` (hold_dev 2.08): nosso varies -4040 a +520 vs orig -98 a -33 → **nosso ogr cruza zero e é 40× maior**; não há escala.
+  - `zgr`, `zcvr`, `zvanna`, `ovanna`, `zcharm` (R5: `2√T`→`2T` + sinal), `ocvr`, `ocharm` (R1: sem scale, R5)
+  - `agg_dex`, `agg_call_dex`, `agg_put_dex`, `net_*_dex`, `one_*_dex`: sp≈1.00 mas Spearman negativo → relação **não-multiplicativa** (outliers/estrutura).
+  - `gexoflow`/`dexoflow`/`cvroflow` e `one_*`: var alto (100-490×) → não-multiplicativo.
+
+**Implicação para o plano:** a hipótese original de "substituir /9,/113 por tabela escalar por-campo" **resolve apenas 8 campos que já estavam OK**. Para os 26 structural, a tabela escalar é insuficiente — é preciso mudar a **fórmula no código** (R5 charm, R2 zgr/ogr diferenciação real, R6 ogr magnitude/zero-cross, R1 scale de second-order). O P3 não pode ser "aplicar tabela" para esses 26; tem que partir das correções estruturais primeiro e só então medir o que sobra de escala.
+
+---
+
+## Fases
+
+### P0 — Bootstrap do repo (gate da branch separada)
+Hoje `novo-servidor/` **não é repo git**.
+1. `git init` em `D:\SPECT\RTI-Local\novo-servidor`.
+2. `.gitignore`: `__pycache__/`, `*.log`, `proxy_dumps/`, `parquet/`, `*.txt` grandes.
+3. Commit `v3.1 baseline (production)` em `main`.
+4. `git checkout -b calibration/v4` — todas as edições de `cboe_server_v3.py` aterrissam aqui.
+5. **Verificação:** v3.1 intocado em `main` servindo NT8 na 8081.
+
+### P1 — Harness de pareamento + regressão por-campo
+**Novos arquivos** em `D:\SPECT\RTI-Local\novo-servidor\tools\`:
+- `pair_captures.py` — anda `captura_continua/<date>/` e produz `_paired.parquet` unindo `orig`/`nosso` por `(ticker, section, timestamp)` com filtros `|Δt|≤60s` e `|Δspot|≤½step`. Seção compartilhada: `orderflow` (14 campos comparáveis = interseção de chaves; ORIG tem subset de 39 vs nosso 49).
+- `regressao_por_campo.py` — por campo, sobre o set `cal` (65% temporal inicial do dia NQ_NDX):
+  1. descarta pares degenerados (`|o|<ε` ou `|n|<ε`).
+  2. **Theil–Sen slope** de `o` sobre `n` (sem intercepto) = ganho `s_f` (robusto a 30–50% outliers e covariância OI/spot). Não usar median-ratio (enviesado).
+  3. **sign-agreement %** `sp` + **Spearman** entre `o` e `n`.
+  4. **classificação de sinal**:
+     - `aligned`: `sp≥0.80` AND Spearman>0.7 → usa `s_f`.
+     - `flipped`: `sp≤0.20` AND Spearman>0.7 → `s_f ← −s_f` (camada de negação).
+     - `structural`: 0.20<sp<0.80 OU Spearman<0.5 → **não atribui ganho**; encaminha para fix de fórmula (R5/R2).
+  5. **holdout** (35% final do dia, nunca visto): aceita a tabela se `Δ_hold/median(|o_cal|)<0.20` por campo não-estrutural; senão demove para `structural`.
+- Saída: `tools/calibration_<date>.json`.
+
+### P2 — Teste isolado de sinal (decisão #3)
+**Novo arquivo** `tools/test_sinal.py` — separado da regressão. Para cada campo:
+1. Compara `sp(orig, nosso)` vs `sp(orig, −nosso)`.
+2. **Janela móvel de 30 linhas** — o veredito deve ser estável em ≥80% das janelas (não só global).
+3. Veredito: `global_flip` (flip sistemático), `structural` (zero-cross difere), `aligned`.
+4. Saída: `tools/_sign_test_<date>.json` — alimenta a tabela runtime junto com P1.
+
+### P3 — Aplicar fixes na branch `calibration/v4`
+**Edita** `cboe_server_v3.py` (único arquivo de produção modificado):
+
+| Fix | Site | Ação |
+|---|---|---|
+| **R5a** | `:1504` (`calc_second_order_greeks`) | `2.0 * math.sqrt(T)` → `2.0 * T` |
+| **R5b** | `:1865` (`build_greeks_strikes`, branch charm) | `2.0 * math.sqrt(T)` → `2.0 * T` |
+| **R1a/R1b** | após `:2736` (QQQ) e `:2926` (NQ_NDX) | aplicar escala por-campo a `greeks_qqq`/`greeks_nq` via `field_table.apply` |
+| **R4** | `:2924` (caminho DEX NDX) | trocar `SINT32_DEX_SCALE_QQQ` (113) por ganho `agg_dex` calibrado p/ NQ da tabela |
+| **R6a** | `:2776-2787` (`_flow_scales` QQQ) | **deletar** dict → `_apply_field_table(flow_qqq, "QQQ")` |
+| **R6b** | `:2909-2918` (`_ndx_flow_scales`) | **deletar** → `_apply_field_table(flow_nq, "NQ_NDX")` + `(..., dex_ndx, "NQ_NDX")` |
+| **R2** | `:1150` | manter o `df_z=df.copy()`; a diferenciação zgr/ogr vem de ganhos independentes na tabela (a regressão encontra os dois separadamente) |
+
+**Ordem:** R5 **primeiro** (o zero-cross do charm deve ser corrigido antes da tabela atribuir o ganho). Regenerar a tabela após R5.
+
+**Novo runtime loader:** `barchart_integration/field_table.py` — carrega `calibration_v4.json` no startup e expõe `apply(table, fields_dict, ticker)`: `v = v·gain`; se `negate`, `v=−v`; pula campos `structural` (pass-through, gain=1).
+
+**Config:** `barchart_integration/calibration_v4.json` (merge de P1+P2), com subobjeto por ticker (`QQQ`, `NQ_NDX`) — o NQ tem `agg_dex.gain` recalibrado (R4). Exemplo:
+```json
+{ "version":"4.0", "calibrated_from":["2026-07-23","2026-07-24"],
+  "NQ_NDX": { "ogr":{"gain":0.111,"negate":false},
+               "zgr":{"gain":1.118,"negate":false},
+               "zcvr":{"gain":0.0114,"negate":true},
+               "ocvr":{"gain":1.0,"negate":false,"note":"structural"},
+               "zcharm":{"gain":1.0,"note":"structural — R5 fix"},
+               "ocharm":{"gain":0.144,"negate":false},
+               "agg_dex":{"gain":0.045,"negate":false, ...}, ... },
+  "QQQ": { ... } }
+```
+
+**Entry point:** `barchart_integration/cboe_server_v4.py` — thin re-export do v3 editado, com `DEFAULT_PORT=8082` (A/B lado-a-lado sem cópia completa).
+
+**Smoke check:** após cada edição `python -c "import barchart_integration.cboe_server_v3".
+
+### P4 — Validação end-to-end
+**Offline** (`tools/validar_v4.py`):
+1. Replay de um capture pela chain crua → produz `nosso_v4`; pareia com `orig`.
+2. Por campo: median abs % error, sign-agreement %, KS-distance, Theil–Sen slope de `orig` sobre `nosso_v4` (deve ≈1).
+3. Mesmas estatísticas em `nosso_v3` (produção atual).
+4. **Critério de aceite (decisão #2):** v4 aceito se **todo** campo não-estrutural tem `v4 err% < v3 err%` AND `slope≈1`. Campos estruturais (zcharm pós-R5, ocvr pós-R2) devem melhorar também — senão reverte.
+5. Rodar em **23/Jul E 24/Jul** (23/Jul não entrou na calibração → OOS genuíno).
+
+**Live A/B vs NT8 (decisão #1):**
+1. v4 na 8082; v3.1 na 8081 intocada.
+2. NT8: source 8082 lado-a-lado, comparar ladder em janela volátil (abertura/fechamento RTH).
+3. `field_table.apply` suporta `disabled_fields` (feature-flag por campo) → reverter um campo sem rollback do server inteiro.
+
+---
+
+## Riscos
+- **Overfit:** cal/hold split temporal 65/35 + OOS cross-day (23/Jul); campo que falha holdout é demovido, não blind-fit; `Δ_hold` documentado no JSON.
+- **R5 antes de R6:** escala não compensa zero-cross errado; aplicar R5, regenerar tabela, só então travar `zcharm`/`ocharm`.
+- **R1 vs R2:** R1 é pós-hoc aditivo (seguro); R2 mantém o `copy()` e deixa a tabela diferenciar — se holdout mostrar zgr/zcvr estrutural, **não calibrar cego**; abrir item de fix de fórmula.
+- **Constante compartilhada:** `SINT32_GEX_SCALE_QQQ` é usada também em classic_majors/state_majors (`:2734-2750`); substituir **todos** os 3 sites pela chamada da tabela para não regredir majors QQQ.
+
+## Funções existentes a reutilizar (com linha)
+- `prepare_chain:210`, `calc_dex_levels:364`, `FlowCalculator._calc_exposures:1068`, `FlowCalculator.update:1117`, `calc_second_order_greeks:1439`, `build_greeks_strikes:1709`, `scale_levels_to_nq:2116`, `fetch_and_write:2684`.
+- Precedente: `D:\SPECT\RTI-Local\novo-servidor\validador_capturas.py` (comparação por-campo com tolerâncias — reusar tolerâncias como baseline).
+
+## 𝇸 Veredito da indústria (pesquisa completa 25/Jul)
+4 fontes independentes confirmam: **GEX padrão da indústria = `γ × OI × S²` (SpotGamma/SqueezeMetrics/Matteo-Ferrara 205⭐)**. `S²` é quem converte per-share→dollar-delta; `0.01` é só convenção "por 1%". Para **DEX = `Δ × OI × S` (LINEAR em S)**. **Dealer: calls+, puts− (subtraindo, sem abs)**. Minoritário: jensolson publica GEX linear em S.
+
+→ **S² pura NÃO é aplicável direto** (testei isolado 25/Jul, sábado, sem mercado):
+- Nosso ogr atual (S×0.01) mediana −35 vs orig −62 (razão ~1.5×) — **magnitude já correta**.
+- Mas nosso ogr tem **range −4040 a +520** (17% dos snapshots inverte sinal; orig sempre negativa 366/366).
+- Em S² pura o ogr exploded a **~10⁸** (10⁶× maior que API) → confirmado, R6 ≠ "trocar S×0.01 por S²".
+- **R6 estruturalmente é**: (a) **convenção de dealer** nosso gr às vezes cruza zero (17%) vs API sempre −; (b) **outliers** em 23/366 snapshots (nosso −1100 a −4040 vs orig −218) → tratamento de low-OI/0DTE.
+- Logo R6 = inserir convenção dealer correta (puts convertidas sempre negativas) + patch de outliers. Magnitude ~2× já calibrável por escala residual. **Adiado** (precisa mercado live p/ validar outliers), mas documentado.
+
+## ✅ R5 (charm) aplicado e validado empiricamente 25/Jul
+- `calc_second_order_greeks:1504` e `build_greeks_strikes:1871`: `2·sqrt(T)` → `2·T` (BS-padrão charm via gamma).
+- Validação synthetic chain: 0DTE charm **8398 → −46.8** (~604× redução, exatamente o ratio `2√T/2T`); agora dentro do range API [-89,+12]. `ocharm` consistent (API ~0.36).
+- Import OK. Ladder NetValue normalizado [-200,200] intacto (NT8 só lê inner[0]).
+
+## Pendência externa
+~~Research da indústria~~ → RESOLVIDO (síntese acima). Demorou ~1h45 porque cada WebFetch a repositórios GitHub é lento (não travado em loop, era exaustão de fontes).
+
+## Fluxo de execução sugerido
+P0 → P1 → P2 → (decisão: aplicar R5 sozinho e regenerar tabela) → P3 → P4 offline (23+24/Jul) → se passar, P4 live A/B no NT8.

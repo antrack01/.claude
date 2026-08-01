@@ -1,0 +1,75 @@
+{
+  "version": 4,
+  "lastComputedDate": "2026-07-16",
+  "dailyActivity": [
+    {
+      "date": "2026-07-14",
+      "messageCount": 27,
+      "sessionCount": 1,
+      "toolCallCount": 3
+    },
+    {
+      "date": "2026-07-15",
+      "messageCount": 3,
+      "sessionCount": 0,
+      "toolCallCount": 0
+    },
+    {
+      "date": "2026-07-16",
+      "messageCount": 1125,
+      "sessionCount": 6,
+      "toolCallCount": 264
+    }
+  ],
+  "dailyModelTokens": [
+    {
+      "date": "2026-07-14",
+      "tokensByModel": {
+        "deepseek-v4-flash-free": 88948
+      }
+    },
+    {
+      "date": "2026-07-16",
+      "tokensByModel": {
+        "minimaxai/minimax-m2.7": 23989014,
+        "deepseek-v4-flash-free": 2420418
+      }
+    }
+  ],
+  "modelUsage": {
+    "minimaxai/minimax-m2.7": {
+      "inputTokens": 23935000,
+      "outputTokens": 54014,
+      "cacheReadInputTokens": 0,
+      "cacheCreationInputTokens": 0,
+      "webSearchRequests": 0,
+      "costUSD": 0,
+      "contextWindow": 0,
+      "maxOutputTokens": 0
+    },
+    "deepseek-v4-flash-free": {
+      "inputTokens": 2299958,
+      "outputTokens": 209408,
+      "cacheReadInputTokens": 135541504,
+      "cacheCreationInputTokens": 0,
+      "webSearchRequests": 0,
+      "costUSD": 0,
+      "contextWindow": 0,
+      "maxOutputTokens": 0
+    }
+  },
+  "totalSessions": 7,
+  "totalMessages": 1155,
+  "longestSession": {
+    "sessionId": "f1088666-e14e-4247-b3b0-ea0ad179dbe9",
+    "duration": 15713427,
+    "messageCount": 791,
+    "timestamp": "2026-07-16T20:17:09.816Z"
+  },
+  "firstSessionDate": "2026-07-14T22:57:55.628Z",
+  "hourCounts": {
+    "13": 5,
+    "17": 1,
+    "19": 1
+  }
+}

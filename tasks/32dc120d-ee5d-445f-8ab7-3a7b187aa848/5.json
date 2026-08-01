@@ -1,0 +1,9 @@
+{
+  "id": "5",
+  "subject": "Implementar calibracao empirica para NQ",
+  "description": "Adicionar dicionario de calibracao com fatores empiricos para zvanna, net_dex, agg_dex, etc. e aplicar como pos-processamento no fetch_and_write para NQ_NDX",
+  "activeForm": "Implementando calibracao empirica NQ",
+  "status": "in_progress",
+  "blocks": [],
+  "blockedBy": []
+}

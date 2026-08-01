@@ -1,0 +1,36 @@
+#!/usr/bin/env python3
+"""
+cboe_server_v4.py — Entry point para branch calibration/v4.
+
+Executa cboe_server_v3 (editado com R5+R3) na porta 8082,
+para A/B lado-a-lado com v3.1 na 8081.
+
+USO:
+    python barchart_integration/cboe_server_v4.py --refresh 60
+"""
+import sys
+import os
+
+# Injetar porta 8082 a menos que explicitamente passada
+V4_PORT = "8082"
+if not any(a.startswith("--port") for a in sys.argv[1:]):
+    sys.argv.insert(1, "--port")
+    sys.argv.insert(2, V4_PORT)
+
+# Caminho absoluto do modulo v3
+v3_path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "cboe_server_v3.py")
+
+# Adicionar diretorio no path se necessario
+v3_dir = os.path.dirname(v3_path)
+if v3_dir not in sys.path:
+    sys.path.insert(0, v3_dir)
+
+# Importar modulo v3
+import importlib.util
+spec = importlib.util.spec_from_file_location("cboe_server_v4_impl", v3_path)
+mod = importlib.util.module_from_spec(spec)
+sys.modules[mod.__name__] = mod
+spec.loader.exec_module(mod)
+
+# Executar main() do v3 (que agora le --port 8082 do sys.argv)
+mod.main()

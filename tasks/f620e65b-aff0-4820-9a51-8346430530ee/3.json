@@ -1,0 +1,13 @@
+{
+  "id": "3",
+  "subject": "P2 — test_sinal.py isolado",
+  "description": "Teste de sinais por campo com janela móvel 30 linhas; distinguir global_flip vs structural vs aligned; gerar tools/_sign_test_<date>.json.",
+  "activeForm": "Rodando teste isolado de sinais",
+  "status": "completed",
+  "blocks": [
+    "4"
+  ],
+  "blockedBy": [
+    "2"
+  ]
+}

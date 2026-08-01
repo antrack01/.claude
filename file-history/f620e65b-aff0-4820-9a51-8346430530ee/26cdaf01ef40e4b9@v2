@@ -1,0 +1,230 @@
+#!/usr/bin/env python3
+"""
+pair_captures.py — P1 do plano glowing-petting-milner.
+
+Pareia capturas orig_* (API GexBot real) com nosso_* (nosso servidor v3)
+por TIMESTAMP INTERNO do orderflow (nao por nome de arquivo), filtrando:
+  - |Δt| <= MAX_DT segundos  (default 60s)
+  - |Δspot| <= MAX_SPOT_DELTA pontos (default: meio strike-step)
+
+Gera tools/_paired.jsonl com uma linha por (data, ticker, section, field,
+timestamp, orig_val, nosso_val, set) e tools/_paired_summary.json com
+estatisticas de pareamento.
+
+USO:
+    python tools/pair_captures.py 2026-07-24
+    python tools/pair_captures.py 2026-07-23 2026-07-24
+
+Read-only. Nao toca no servidor.
+"""
+from __future__ import annotations
+import argparse
+import json
+import os
+import sys
+from collections import defaultdict
+from pathlib import Path
+
+CAPTURE_BASE = Path(r"D:\SPECT\GBX-ORIGIN-V3\proxy_dumps\captura_continua")
+TOOLS_OUT = Path(r"D:\SPECT\RTI-Local\novo-servidor\tools")
+TOOLS_OUT.mkdir(parents=True, exist_ok=True)
+
+MAX_DT = 60.0  # segundos
+
+# strike-step por ticker (para filtro |Δspot|<= meio step)
+STRIKE_STEP = {
+    "NQ_NDX": 5.0,   # NDX step ~5 (raw); meio step ~2.5 — usamos 5 pq spot difere por timing
+    "QQQ": 0.5,
+}
+MAX_SPOT_DELTA = {"NQ_NDX": 5.0 * 3, "QQQ": 0.5 * 3}  # 1.5 step (tolera timing de fetch)
+
+# Campos escalares comparaveis no orderflow (intersecao confirmada ORIG⊂NOSSO, 40 chaves).
+# So escalares numericos de greek/flow/exposure (nao id/timestamp/date/spot/ticker/datetime).
+ORDERFLOW_FIELDS = [
+    "zgr", "ogr", "zcvr", "ocvr",
+    "zvanna", "ovanna", "zcharm", "ocharm",
+    "agg_dex", "agg_call_dex", "agg_put_dex",
+    "net_dex", "net_call_dex", "net_put_dex",
+    "one_agg_dex", "one_agg_call_dex", "one_agg_put_dex",
+    "one_net_dex", "one_net_call_dex", "one_net_put_dex",
+    "gexoflow", "one_gexoflow",
+    "dexoflow", "one_dexoflow",
+    "cvroflow", "one_cvroflow",
+    "o_mlgamma", "o_msgamma", "z_mlgamma", "z_msgamma",
+    "zero_mcall", "zero_mput", "one_mcall", "one_mput",
+]
+
+TICKERS = ("NQ_NDX", "QQQ")
+
+
+def load_orderflow_rows(path: Path) -> list[dict]:
+    """Retorna rows de orderflow, normalizando timestamp p/ int."""
+    try:
+        with open(path, "r", encoding="utf-8") as fh:
+            d = json.load(fh)
+    except Exception as e:
+        return []
+    rows = d.get("orderflow", []) if isinstance(d, dict) else []
+    out = []
+    for r in rows:
+        if not isinstance(r, dict):
+            continue
+        t = r.get("timestamp")
+        try:
+            r["_ts"] = int(t)
+        except (TypeError, ValueError):
+            continue
+        try:
+            r["_spot"] = float(r.get("spot"))
+        except (TypeError, ValueError):
+            r["_spot"] = None
+        out.append(r)
+    return out
+
+
+def pair_day(date: str) -> dict:
+    base = CAPTURE_BASE / date
+    if not base.is_dir():
+        return {"date": date, "error": f"diretorio ausente: {base}"}
+
+    # ler todos os orig e nosso, indexar por ticker -> lista de (ts, spot, row)
+    by_ticker = {t: {"orig": [], "nosso": []} for t in TICKERS}
+
+    for f in sorted(os.listdir(base)):
+        if not f.endswith(".json"):
+            continue
+        is_orig = f.startswith("orig_")
+        is_nosso = f.startswith("nosso_")
+        if not (is_orig or is_nosso):
+            continue
+        rows = load_orderflow_rows(base / f)
+        side = "orig" if is_orig else "nosso"
+        for r in rows:
+            t = r.get("ticker")
+            if t in by_ticker:
+                by_ticker[t][side].append((r["_ts"], r["_spot"], r))
+
+    stats = {"date": date, "per_ticker": {}}
+    paired_records = []  # list de dict (saida _paired.jsonl)
+
+    for ticker in TICKERS:
+        orig = sorted(by_ticker[ticker]["orig"], key=lambda x: x[0])
+        nosso = sorted(by_ticker[ticker]["nosso"], key=lambda x: x[0])
+        # pareamento nearest-timestamp two-pointer
+        used_nosso = set()
+        pairs = []
+        j = 0
+        n_spot = MAX_SPOT_DELTA.get(ticker, 9999)
+        for o_ts, o_spot, o_row in orig:
+            # avanca j ate primeiro nosso >= o_ts - MAX_DT
+            while j < len(nosso) and nosso[j][0] < o_ts - MAX_DT:
+                j += 1
+            best = None
+            best_dt = None
+            k = j
+            while k < len(nosso) and nosso[k][0] <= o_ts + MAX_DT:
+                if k in used_nosso:
+                    k += 1
+                    continue
+                n_ts, n_spot, n_row = nosso[k]
+                dt = abs(n_ts - o_ts)
+                if dt > MAX_DT:
+                    k += 1
+                    continue
+                # filtro spot
+                if o_spot is not None and n_spot is not None:
+                    if abs(o_spot - n_spot) > n_spot * 0.02:  # 2% tolerancia no spot
+                        k += 1
+                        continue
+                if best_dt is None or dt < best_dt:
+                    best_dt = dt
+                    best = k
+                k += 1
+            if best is not None:
+                n_ts, n_spot, n_row = nosso[best]
+                used_nosso.add(best)
+                pairs.append((o_ts, o_spot, o_row, n_ts, n_spot, n_row, best_dt))
+
+        # DEDUP por ts_orig: cada record orig (snapshot) so casa 1 vez com o
+        # nosso mais proximo. Records historicos dentro de um arquivo orig_share
+        # o mesmo ts em multiplos arquivos => ficamos com o menor dt.
+        dedup = {}  # ts_orig -> (o_ts,o_spot,o_row,n_ts,n_spot,n_row,dt)
+        for o_ts, o_spot, o_row, n_ts, n_spot, n_row, dt in pairs:
+            if o_ts not in dedup or dt < dedup[o_ts][6]:
+                dedup[o_ts] = (o_ts, o_spot, o_row, n_ts, n_spot, n_row, dt)
+        pairs = sorted(dedup.values(), key=lambda x: x[0])
+
+        # split cal/hold temporal: 65% inicial = cal, 35% final = hold (dentro do ticker)
+        n_pairs = len(pairs)
+        cut = int(n_pairs * 0.65)
+        for idx, (o_ts, o_spot, o_row, n_ts, n_spot, n_row, dt) in enumerate(pairs):
+            set_label = "cal" if idx < cut else "hold"
+            for fld in ORDERFLOW_FIELDS:
+                ov = o_row.get(fld)
+                nv = n_row.get(fld)
+                if isinstance(ov, (int, float)) and isinstance(nv, (int, float)):
+                    paired_records.append({
+                        "date": date,
+                        "ticker": ticker,
+                        "field": fld,
+                        "set": set_label,
+                        "ts_orig": o_ts,
+                        "ts_nosso": n_ts,
+                        "dt": dt,
+                        "spot_orig": o_spot,
+                        "spot_nosso": n_spot,
+                        "orig": float(ov),
+                        "nosso": float(nv),
+                    })
+
+        stats["per_ticker"][ticker] = {
+            "orig_rows": len(orig),
+            "nosso_rows": len(nosso),
+            "paired": n_pairs,
+            "cal": min(cut, n_pairs),
+            "hold": max(0, n_pairs - cut),
+            "orphan_orig": len(orig) - n_pairs,
+        }
+
+    # escrever _paired.jsonl
+    out_jsonl = TOOLS_OUT / "_paired.jsonl"
+    with open(out_jsonl, "a", encoding="utf-8") as fh:
+        for rec in paired_records:
+            fh.write(json.dumps(rec) + "\n")
+
+    return stats
+
+
+def main(argv=None):
+    ap = argparse.ArgumentParser()
+    ap.add_argument("dates", nargs="+", help="datas YYYY-MM-DD")
+    ap.add_argument("--reset", action="store_true", help="limpar _paired.jsonl antes")
+    args = ap.parse_args(argv)
+
+    out_jsonl = TOOLS_OUT / "_paired.jsonl"
+    if args.reset and out_jsonl.exists():
+        out_jsonl.unlink()
+
+    all_stats = []
+    for date in args.dates:
+        print(f"--- {date} ---")
+        s = pair_day(date)
+        all_stats.append(s)
+        print(json.dumps(s["per_ticker"], indent=2))
+
+    summary = TOOLS_OUT / "_paired_summary.json"
+    with open(summary, "w", encoding="utf-8") as fh:
+        json.dump(all_stats, fh, indent=2)
+    print(f"\nResumo -> {summary}")
+    print(f"Pares   -> {out_jsonl}")
+    # contagem de pares por campo/set
+    if out_jsonl.exists():
+        cnt = defaultdict(int)
+        with open(out_jsonl, "r", encoding="utf-8") as fh:
+            for line in fh:
+                cnt[json.loads(line)["field"]] += 1
+        print(f"Total linhas _paired.jsonl: {sum(cnt.values())}")
+
+
+if __name__ == "__main__":
+    main()

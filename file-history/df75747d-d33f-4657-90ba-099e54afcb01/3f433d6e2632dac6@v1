@@ -1,0 +1,51 @@
+---
+name: sessao-21jul2026-resume
+description: Ponto de retomada — 21/Jul/2026 17:00 BRT — mercado fechou
+metadata:
+  type: session_resume
+  date: 2026-07-21
+---
+
+# Ponto de Retomada — 21/Jul/2026 (17:00 BRT)
+
+## ⚠️ ARQUIVO CORROMPIDO
+O `cboe_server_v2.py` foi corrompido durante tentativa de revert (638MB) e deletado.
+Workflow de reconstrução está rodando em background (wf_03190973-b26).
+
+**Se o workflow não completar até amanhã, iniciar servidor com o arquivo de backup ou recriar manualmente.**
+
+## O que estava funcionando ANTES da corrupção
+
+### Correções implementadas (válidas)
+1. **Zero_gamma volume-based** em `calc_structural_levels`:
+   - Antes: OI-based (resultava em 697.71)
+   - Depois: Volume-based (resultou em 709.09, colado no spot 708.81 ✅)
+   
+2. **greeks_strikes com strikes reais** em `build_greeks_strikes`:
+   - Antes: retornava valores dos gregos (0.58) 
+   - Depois: retorna STRIKES (709.0, 495.0) ✅
+
+### Decisões tomadas
+- ❌ NDX real → REVERTIDO (voltar para QQQ scaling)
+- ❌ Calibração empírica → REVERTIDA (valores DEX/greeks não importam pro indicador)
+- ✅ QQQ scaling para NQ → MANTIDO (strikes na escala certa)
+
+## Tasks restantes (amanhã)
+1. Verificar se workflow de reconstrução completou
+2. Se não: recriar manualmente o cboe_server_v2.py
+3. Iniciar servidor com mercado abrindo (10:30 BRT)
+4. Validar visualmente no gráfico:
+   - QQQ zero_gamma ≈ spot ✅
+   - QQQ greeks_strikes com strikes reais ✅
+   - NQ strikes por scaling QQQ ✅
+5. Comparar com API original (captura dupla)
+
+## Arquivos do Projeto
+- `D:\SPECT\RTI-Local\novo-servidor\captura_dupla.py` — OK
+- `D:\SPECT\RTI-Local\novo-servidor\validador_estrutural.py` — OK
+- `D:\SPECT\RTI-Local\novo-servidor\validar_numerico.py` — OK
+- `D:\SPECT\RTI-Local\novo-servidor\cboe_server_v2.py` — ❌ CORROMPIDO (workflow tentando reconstruir)
+
+## Sessões Relacionadas
+- [[sessao-21jul2026]] — Manhã: fórmulas, dexoflow, dealer store
+- [[sessao-21jul2026-parte2]] — Tarde: NDX real, calibração (NOVO)

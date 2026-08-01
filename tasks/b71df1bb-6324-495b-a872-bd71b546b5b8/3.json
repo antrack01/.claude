@@ -1,0 +1,9 @@
+{
+  "id": "3",
+  "subject": "Mover captures_07_15_26 e SESSAO_20260713 (GexBot only)",
+  "description": "Mover indicator_api_*.json e capturas de sessão GexBot de Análises projeto cboe/proxy_dumps para capturas-api. Filtrar arquivos chat_completions para descarte.",
+  "activeForm": "Movendo capturas de sessão",
+  "status": "completed",
+  "blocks": [],
+  "blockedBy": []
+}

@@ -1,0 +1,47 @@
+: strikes list is null for source=ClassicVolume
+RT Ladder DEBUG: strikes list is null for source=Gamma
+RT Ladder DEBUG: strikes list is null for source=ClassicVolume
+RT Ladder DEBUG: strikes list is null for source=Gamma
+RT Ladder DEBUG: strikes list is null for source=ClassicVolume
+RT Ladder DEBUG: strikes list is null for source=Gamma
+RT Ladder DEBUG: strikes list is null for source=ClassicVolume
+RT Ladder DEBUG: strikes list is null for source=Gamma
+RT Ladder DEBUG: strikes list is null for source=ClassicVolume
+RT Ladder DEBUG: strikes list is null for source=Gamma
+RT Ladder DEBUG: strikes list is null for source=ClassicVolume
+RT Ladder DEBUG: strikes list is null for source=Gamma
+RT Ladder DEBUG: strikes list is null for source=ClassicVolume
+RT Ladder DEBUG: strikes list is null for source=Gamma
+RT Ladder DEBUG: strikes list is null for source=ClassicVolume
+RT Ladder DEBUG: strikes list is null for source=Gamma
+RT Ladder DEBUG: strikes list is null for source=ClassicVolume
+RT Ladder DEBUG: strikes list is null for source=Gamma
+RT Ladder DEBUG: strikes list is null for source=ClassicVolume
+RT Ladder DEBUG: strikes list is null for source=Gamma
+RT Ladder DEBUG: strikes list is null for source=ClassicVolume
+RT Ladder DEBUG: strikes list is null for source=Gamma
+RT Ladder DEBUG: strikes list is null for source=ClassicVolume
+RT Ladder DEBUG: strikes list is null for source=Gamma
+RT Ladder DEBUG: strikes list is null for source=ClassicVolume
+RT Ladder DEBUG: strikes list is null for source=Gamma
+RT Ladder DEBUG: strikes list is null for source=ClassicVolume
+RT Ladder DEBUG: strikes list is null for source=Gamma
+RT Ladder DEBUG: strikes list is null for source=ClassicVolume
+RT Ladder DEBUG: strikes list is null for source=Gamma
+RT Ladder DEBUG: strikes list is null for source=ClassicVolume
+RT Ladder DEBUG: strikes list is null for source=Gamma
+RT Ladder DEBUG: strikes list is null for source=ClassicVolume
+RT Ladder DEBUG: strikes list is null for source=Gamma
+RT Ladder DEBUG: strikes list is null for source=ClassicVolume
+RT Ladder DEBUG: strikes list is null for source=Gamma
+RT Ladder DEBUG: strikes list is null for source=ClassicVolume
+RT Ladder DEBUG: strikes list is null for source=Gamma
+RT Ladder DEBUG: strikes list is null for source=ClassicVolume
+RT Ladder DEBUG: strikes list is null for source=Gamma
+RT Ladder DEBUG: strikes list is null for source=ClassicVolume
+RT Ladder DEBUG: strikes list is null for source=Gamma
+RT Ladder DEBUG: strikes list is null for source=ClassicVolume
+RT Ladder DEBUG: strikes list is null for source=Gamma
+Ontem você fez correçõe importante para o strikes voltarem a aparecer 
+nas laterais da tela mas nã aparece nada hoje. HOje vc fez correções no outro indicador options sentiment
+que estava com fluxo de call e put invertido em relação ao original agora ele está no nivel zero mas ainda não aocmpanha o original que é de call e positivo no momento.

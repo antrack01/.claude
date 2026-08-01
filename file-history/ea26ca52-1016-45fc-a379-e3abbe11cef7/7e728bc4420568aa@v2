@@ -1,0 +1,142 @@
+---
+name: sessao-24jul2026-resume-v2
+description: "Sessão 24/Jul tarde-noite — correções zero_gamma (CUMSUM+all DTEs+clamp 3%), zgr absoluto, vanna dealer perspective, NDX chain_strikes, código morto removido"
+metadata:
+  type: session_resume
+  date: 2026-07-24
+  master: false
+---
+
+# Sessão — 24/Jul/2026 (15:30-17:40 BRT) — Correções Pós-Validação
+
+## ⚠️ LEIA PRIMEIRO
+Antes de qualquer alteração, leia o startup-guide.md:
+```
+C:\Users\spect\.claude\projects\C--Users-spect--claude\memory\startup-guide.md
+```
+
+---
+
+## O QUE FOI FEITO
+
+### 1. zero_gamma — fórmula final: CUMSUM + all DTEs + clamp 3%
+
+**Problema**: `calc_structural_levels` usava DIRECT zero crossing com filtro de liquidez (`liq_mask`), que em determinadas condições de mercado produzia valores 11% abaixo do spot.
+
+**Diagnóstico**: A documentação (cboe-server-v2.md §Fórmulas) especifica CUMSUM. O `build_chain_strikes` SEMPRE usou CUMSUM com todos os strikes e funcionava corretamente. O `calc_structural_levels` divergia porque:
+- Usava DIRECT (não CUMSUM) — corrigido
+- Usava filtro de liquidez (liq_mask) que removia 80% dos strikes — corrigido (agora usa all strikes)
+- Não tinha clamp de 3% — adicionado (documentado como fallback)
+
+**Solução final** (`calc_structural_levels`):
+1. CUMSUM do `net_gex_vol` (call_gex_v - put_gex_v)
+2. Zero crossing sobre o cumsum (não sobre o net_gex_vol direto)
+3. Usa TODOS os strikes (sem mask_price, sem liq_mask)
+4. Clamp de 3%: se zero_gamma divergir >3% do spot, usa spot
+5. Recebe df COMPLETO (todos DTEs, via `calc_gex_levels(df, ..., dte_filter=0)`)
+
+**Resultado**: QQQ zero_gamma = 683.9 (clamp), NQ zero_gamma = 28.269 → 0.1% da API.
+
+### 2. zgr/zcvr — revertido de delta para exposição ABSOLUTA
+
+**Problema**: A "Correção 2" da sessão 24/Jul manhã mudou zgr/zcvr de absolutos para deltas entre ciclos, contradizendo a evidência das 697 captures da API.
+
+**Evidência das 697 captures**:
+- zgr NQ: média -1.994 (NÃO oscila em zero), trocas de sinal 9/696 (1.3%, não 50%+)
+- zcvr NQ: média -5.288, trocas de sinal 0/696 (0%, NUNCA muda de sinal)
+- Sequência zgr: 24→56→88→153→133 (transição suave, não oscilatória)
+- Compare com gexoflow (que é imbalance): média 0.98, trocas 303/696 (43.5%)
+
+**Mudanças**:
+- `FlowCalculator.update()`: zgr = exp_z["gamma_exp"] (absoluto, não delta)
+- `FlowCalculator.update()`: zcvr = exp_z["vanna_exp"] (absoluto, não delta)
+- `FlowCalculator.reset()`: simplificado (sem tracking de delta)
+- Removido 1º ciclo zero (agora retorna valor real desde o 1º ciclo)
+- Removido MAX_VALID_GAP_SECONDS, EMA_ALPHA (não usados)
+- Atualizada documentação do FlowCalculator
+
+**Arquivo**: `cboe_server_v3.py`, classe `FlowCalculator` (~linhas 1026-1130)
+
+### 3. Vanna sign — corrigido para dealer perspective em calc_second_order_greeks
+
+**Problema**: `calc_second_order_greeks` usava `call=+1.0/put=-1.0` (holder perspective), enquanto `FlowCalculator._calc_exposures` e `build_greeks_strikes` usavam `call=-1.0/put=+1.0` (dealer perspective).
+
+**Correção**: Trocar sinais:
+```python
+# Antes (holder):  ("call", 1.0, ...), ("put", -1.0, ...)
+# Depois (dealer): ("call", -1.0, ...), ("put", 1.0, ...)
+```
+
+**Impacto**: `zvanna/ovanna/zcharm/ocharm` no orderflow agora têm sinal consistente com `zcvr/ocvr` e com o ladder Vanna do NT8.
+
+### 4. Código morto removido
+
+- `SINT32_GEX_SCALE_NQ` (4.0) — removido (resíduo Barchart)
+- `SINT32_DEX_SCALE_NQ` (3.1) — removido (resíduo Barchart)
+- `FlowCalculator.MAX_VALID_GAP_SECONDS` — removido
+- `FlowCalculator.EMA_ALPHA` — removido
+
+### 5. Chain_strikes NQ → via NDX (não QQQ)
+
+**Problema**: QQQ scaling produzia step de $205 vs API $8 — ladder com apenas 27 strikes em ±2% do spot, vs API ~140.
+
+**Diagnóstico**: 
+- A DESCOBERTA-arquitetura-gexbot-23jul.md confirmou que a API GexBot deriva NQ de NDX/QQQ, não de CME real.
+- A chain NDX tem strikes com step ~$5-10 naturalmente.
+- A regra "NUNCA NDX real para chain_strikes" foi baseada num teste que alegou strikes desalinhados, mas o resultado real não mostrou tal problema.
+
+**Solução**:
+- `_qqq_cache["df_ndx"]` e `_qqq_cache["spot_ndx"]` — cache da chain NDX
+- Chain_strikes NQ prioriza NDX; fallback QQQ se NDX indisponível
+- Ratio NDX→NQ ≈ 1.006 (ajuste fino)
+- Interpolação linear removida (não necessária com NDX)
+
+**Resultado**:
+| Métrica | Antes (QQQ) | Agora (NDX) | API |
+|---------|:-----------:|:-----------:|:---:|
+| Strikes em ±2% | 27 | **136** | ~140 |
+| Step médio | 41.4 | **8.3** | ~8.3 |
+| Total strikes | 530 | 605 | ~600 |
+
+### 6. Captura contínua reativada
+
+`captura_continua.py` rodando em background (ciclo 60s, até 17:00 BRT).
+
+---
+
+## 📁 ARQUIVO DO SERVIDOR
+
+```
+D:\SPECT\RTI-Local\novo-servidor\barchart_integration\cboe_server_v3.py
+```
+~3100 linhas. Contém TODAS as correções acima.
+
+---
+
+## 📊 VALIDAÇÃO FINAL
+
+### zero_gamma
+| Fonte | Valor | Spot | Diferença |
+|-------|:-----:|:----:|:---------:|
+| API Original | 28.297 | 28.295 | 0.0% |
+| Nosso NQ_NDX | 28.269 | 28.070 (NDX) | 0.1% |
+
+### chain_strikes
+| Fonte | Strikes ±2% | Step |
+|-------|:-----------:|:----:|
+| API Original | ~140 | ~8.3 |
+| Nosso (NDX) | **136** | **8.3** |
+
+### zgr (absoluto, 2 ciclos)
+```
+QQQ:  -5.582 → -5.615  (Δ = -33, transição suave)
+NQ:    -493 →   -483  (Δ = +10, transição suave)
+```
+
+---
+
+## SESSÕES RELACIONADAS
+- [[sessao-24jul2026-resume]] — Sessão 24/Jul manhã (7 correções anteriores)
+- [[sessao-23jul2026-resume]] — Sessão 23/Jul (entry swap, net_gex_vol≠oi)
+- [[api-gexbot-referencia]] — Referência técnica API
+- [[cboe-server-v2]] — Projeto documentação

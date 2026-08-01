@@ -1,0 +1,9 @@
+{
+  "id": "5",
+  "subject": "Mover RTI-Local/snapshots CSVs",
+  "description": "Mover snapshots NQ_NDX/QQQ .csv (37) + merged/sample_gamma_levels para capturas-api/snapshots-rti.",
+  "activeForm": "Movendo snapshots RTI",
+  "status": "completed",
+  "blocks": [],
+  "blockedBy": []
+}

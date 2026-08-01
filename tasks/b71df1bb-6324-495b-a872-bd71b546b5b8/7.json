@@ -1,0 +1,9 @@
+{
+  "id": "7",
+  "subject": "Mapear scripts que referenciam caminhos antigos",
+  "description": "Grep nos .py de SPECT por: rti-proxy/captured, proxy_dumps_recuperado, scripts/captura/dados_brutos, RTI-Local/snapshots, Análises projeto cboe/proxy_dumps. Listar o quê aponta onde, antes de editar.",
+  "activeForm": "Mapeando referências em scripts",
+  "status": "pending",
+  "blocks": [],
+  "blockedBy": []
+}

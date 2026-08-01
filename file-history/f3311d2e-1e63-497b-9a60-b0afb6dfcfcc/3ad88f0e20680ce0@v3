@@ -1,0 +1,288 @@
+/**
+ * NT Data Bridge Server
+ * Le os JSONs exportados pelo NTDataExporter e serve como REST API
+ * Compativel com os endpoints esperados pelo NinjaTrader MCP server
+ *
+ * Uso: node server.js
+ * Porta: 7890 (padrao)
+ */
+
+const http = require('http');
+const fs = require('fs');
+const path = require('path');
+
+const PORT = process.env.NT_BRIDGE_PORT || 7890;
+const DATA_DIR = process.env.NT_DATA_DIR || 'D:/SPECT/nt-data';
+
+// Cache dos dados (multi-chart)
+const CHART_FILES = { rti: 'chart_data_rti.json', orig: 'chart_data_orig.json' };
+let chartCache = {};
+let chartMtimes = {};
+
+function readJSON(label, filename) {
+    const filepath = path.join(DATA_DIR, filename);
+    try {
+        if (!fs.existsSync(filepath)) return null;
+        const stat = fs.statSync(filepath);
+        const mtime = stat.mtimeMs;
+        if (mtime === (chartMtimes[label] || 0) && chartCache[label]) return chartCache[label];
+        const raw = fs.readFileSync(filepath, 'utf8');
+        const clean = raw.charCodeAt(0) === 0xFEFF ? raw.slice(1) : raw;
+        const data = JSON.parse(clean);
+        chartMtimes[label] = mtime;
+        chartCache[label] = data;
+        return data;
+    } catch (e) {
+        return null;
+    }
+}
+
+let chartData = null;
+let chartStatus = null;
+
+function refreshData() {
+    for (const [label, filename] of Object.entries(CHART_FILES))
+        readJSON(label, filename);
+    // chartData aponta pro mais recente (compatibilidade)
+    const rtiMtime = chartMtimes.rti || 0;
+    const origMtime = chartMtimes.orig || 0;
+    chartData = rtiMtime >= origMtime ? chartCache.rti : chartCache.orig;
+    // chart_status.json legacy
+    try {
+        const fp = path.join(DATA_DIR, 'chart_status.json');
+        if (fs.existsSync(fp)) chartStatus = JSON.parse(fs.readFileSync(fp, 'utf8'));
+    } catch (e) { chartStatus = null; }
+}
+
+// Endpoints compatíveis com o MCP server
+const routes = {
+    // Health check
+    'GET /api/health': () => {
+        refreshData();
+        const rtiOk = chartCache.rti && chartCache.rti.rti && chartCache.rti.rti.meta;
+        const origOk = chartCache.orig && chartCache.orig.rti && chartCache.orig.rti.meta;
+        return {
+            status: (rtiOk || origOk) ? 'ok' : 'waiting',
+            charts: {
+                rti: { connected: !!rtiOk, label: chartCache.rti ? chartCache.rti.chartLabel : null },
+                orig: { connected: !!origOk, label: chartCache.orig ? chartCache.orig.chartLabel : null }
+            }
+        };
+    },
+
+    // Chart state
+    'GET /api/chart/state': () => {
+        refreshData();
+        if (!chartData) return { success: false, error: 'NTDataExporter nao esta rodando ou sem dados' };
+        return {
+            success: true,
+            symbol: chartData.symbol,
+            timeframe: chartData.timeframe,
+            tickSize: chartData.tickSize,
+            currentBar: chartData.currentBar,
+            barTime: chartData.barTime,
+            currentPrice: chartData.currentPrice
+        };
+    },
+
+    // Quote
+    'GET /api/quote': (url) => {
+        refreshData();
+        if (!chartData || !chartData.currentPrice) return { success: false, error: 'Sem dados' };
+        return {
+            success: true,
+            symbol: chartData.symbol,
+            last: chartData.currentPrice.last,
+            open: chartData.currentPrice.open,
+            high: chartData.currentPrice.high,
+            low: chartData.currentPrice.low,
+            volume: chartData.currentPrice.volume,
+            bid: chartData.currentPrice.bid,
+            ask: chartData.currentPrice.ask,
+            timestamp: chartData.timestamp
+        };
+    },
+
+    // Historical bars
+    'GET /api/bars': () => {
+        refreshData();
+        if (!chartData || !chartData.ohlcv) return { success: false, error: 'Sem dados' };
+        return {
+            success: true,
+            symbol: chartData.symbol,
+            bars: chartData.ohlcv.length,
+            data: chartData.ohlcv
+        };
+    },
+
+    // Indicator values
+    'GET /api/indicators': () => {
+        refreshData();
+        if (!chartData) return { success: false, error: 'Sem dados' };
+        return {
+            success: true,
+            indicators: chartData.indicators || {},
+            params: chartData.indicatorParams || {}
+        };
+    },
+
+    // Account
+    'GET /api/account': () => {
+        refreshData();
+        if (!chartData || !chartData.account) return { success: false, error: 'Sem dados' };
+        return { success: true, ...chartData.account };
+    },
+
+    // Positions
+    'GET /api/positions': () => {
+        refreshData();
+        if (!chartData) return { success: false, error: 'Sem dados' };
+        return { success: true, positions: chartData.positions || [] };
+    },
+
+    // Accounts (compatibilidade MCP)
+    'GET /api/accounts': () => {
+        refreshData();
+        if (!chartData || !chartData.account) return [];
+        return [{ id: chartData.account.name, name: chartData.account.name }];
+    },
+
+    // Comparison: RTI vs Original side by side
+    'GET /api/compare': () => {
+        refreshData();
+        const rti = chartCache.rti ? chartCache.rti.rti || null : null;
+        const orig = chartCache.orig ? chartCache.orig.rti || null : null;
+        return {
+            success: true,
+            timestamp: new Date().toISOString(),
+            rti: rti ? {
+                levels: rti.levels,
+                sentiment: rti.sentiment,
+                meta: rti.meta
+            } : { error: 'RTI chart not available' },
+            orig: orig ? {
+                levels: orig.levels,
+                sentiment: orig.sentiment,
+                meta: orig.meta
+            } : { error: 'Original chart not available' }
+        };
+    },
+
+    // Full data (debug) — mostra ambos
+    'GET /api/debug': () => {
+        refreshData();
+        return chartCache || { error: 'Sem dados' };
+    },
+
+    // RTI data (Gamma Levels + Sentiment via reflection)
+    'GET /api/rti': () => {
+        refreshData();
+        if (!chartData || !chartData.rti) return { success: false, error: 'Sem dados RTI' };
+        return { success: true, ...chartData.rti };
+    },
+
+    // RTI NQ_NDX levels
+    'GET /api/rti/gamma': () => {
+        refreshData();
+        if (!chartData || !chartData.rti || !chartData.rti.levels || !chartData.rti.levels.NQ_NDX) return { success: false, error: 'Sem dados NQ_NDX Levels' };
+        return { success: true, ...chartData.rti.levels.NQ_NDX };
+    },
+
+    // RTI QQQ levels
+    'GET /api/rti/levels/QQQ': () => {
+        refreshData();
+        if (!chartData || !chartData.rti || !chartData.rti.levels || !chartData.rti.levels.QQQ) return { success: false, error: 'Sem dados QQQ Levels' };
+        return { success: true, ...chartData.rti.levels.QQQ };
+    },
+
+    // RTI Sentiment
+    'GET /api/rti/sentiment': () => {
+        refreshData();
+        if (!chartData || !chartData.rti || !chartData.rti.sentiment) return { success: false, error: 'Sem dados Sentiment' };
+        return { success: true, ...chartData.rti.sentiment };
+    },
+
+    // Screenshot
+    'GET /api/screenshot': () => {
+        const filepath = path.join(DATA_DIR, 'screenshot.png');
+        if (!fs.existsSync(filepath)) return { success: false, error: 'Screenshot not available yet' };
+        const base64 = fs.readFileSync(filepath, { encoding: 'base64' });
+        return {
+            success: true,
+            format: 'png',
+            data: base64,
+            mimeType: 'image/png',
+            timestamp: fs.statSync(filepath).mtimeMs
+        };
+    }
+};
+
+const server = http.createServer((req, res) => {
+    const url = new URL(req.url, `http://localhost:${PORT}`);
+    const routeKey = `${req.method} ${url.pathname}`;
+
+    // CORS
+    res.setHeader('Access-Control-Allow-Origin', '*');
+    res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
+    res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization');
+
+    if (req.method === 'OPTIONS') {
+        res.writeHead(204);
+        res.end();
+        return;
+    }
+
+    // Encontrar rota
+    let handler = routes[routeKey];
+
+    // Rotas dinâmicas
+    if (!handler && url.pathname.startsWith('/api/quote/')) {
+        handler = routes['GET /api/quote'];
+    }
+    if (!handler && url.pathname.startsWith('/api/bars/')) {
+        handler = routes['GET /api/bars'];
+    }
+    if (!handler && url.pathname.startsWith('/api/indicator/')) {
+        handler = routes['GET /api/indicators'];
+    }
+    if (!handler && url.pathname.startsWith('/api/account/')) {
+        handler = routes['GET /api/account'];
+    }
+    if (!handler && url.pathname.startsWith('/api/rti/levels/')) {
+        const ticker = url.pathname.replace('/api/rti/levels/', '');
+        handler = () => {
+            refreshData();
+            if (!chartData || !chartData.rti || !chartData.rti.levels || !chartData.rti.levels[ticker])
+                return { success: false, error: `Sem dados ${ticker} levels` };
+            return { success: true, ...chartData.rti.levels[ticker] };
+        };
+    }
+    if (!handler && url.pathname.startsWith('/api/screenshot')) {
+        handler = routes['GET /api/screenshot'];
+    }
+
+    if (handler) {
+        try {
+            const result = handler(url);
+            res.writeHead(200, { 'Content-Type': 'application/json' });
+            res.end(JSON.stringify(result, null, 2));
+        } catch (e) {
+            res.writeHead(500, { 'Content-Type': 'application/json' });
+            res.end(JSON.stringify({ success: false, error: e.message }));
+        }
+    } else {
+        res.writeHead(404, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ error: 'Not found', path: url.pathname }));
+    }
+});
+
+server.listen(PORT, () => {
+    console.log(`\n${'='.repeat(60)}`);
+    console.log(`  NT Data Bridge Server`);
+    console.log(`  Porta: ${PORT}`);
+    console.log(`  Dados: ${DATA_DIR}`);
+    console.log(`${'='.repeat(60)}\n`);
+    console.log('Endpoints disponiveis:');
+    Object.keys(routes).forEach(r => console.log(`  ${r}`));
+    console.log(`\nAguardando dados do NTDataExporter...\n`);
+});

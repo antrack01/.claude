@@ -1,0 +1,9 @@
+{
+  "id": "1",
+  "subject": "Investigar por que alterações no código não afetam o gráfico",
+  "description": "Usuário reporta que 2 dias de alterações no cboe_server (v2→v3) não produziram nenhuma mudança visível no gráfico. Precisamos descobrir: qual código está rodando, onde os CSVs são escritos, o que o NinjaTrader lê, e por que nada muda.",
+  "activeForm": "Investigando servidor rodando vs código alterado",
+  "status": "in_progress",
+  "blocks": [],
+  "blockedBy": []
+}

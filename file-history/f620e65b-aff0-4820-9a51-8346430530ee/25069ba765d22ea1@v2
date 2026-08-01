@@ -1,0 +1,163 @@
+#!/usr/bin/env python3
+"""
+validar_v4.py — Validacao offline R3+R5 contra captures 24/Jul.
+
+Le _paired.jsonl, aplica as correcoes R3 (vanna flip) e R5 (charm formula)
+aos valores "nosso" (v3 original) e compara com "orig" (API real).
+
+Metodologia:
+  - R3: negar zvanna, ovanna, zcvr, ocvr, cvroflow (flip sinal)
+  - R5: multiplar zcharm/ocharm por factor ~charm_correcao
+        (da razao 2*sqrt(T)/2/T para o T medio observado)
+  - Medir por campo: sign-agreement %, mediana do ratio, erro absoluto
+
+USO:
+    python tools/validar_v4.py 2026-07-24
+    python tools/validar_v4.py --summary  # resumo dos resultados salvos
+"""
+from __future__ import annotations
+import argparse
+import json
+from collections import defaultdict
+from pathlib import Path
+
+import numpy as np
+
+TOOLS = Path(r"D:\SPECT\RTI-Local\novo-servidor\tools")
+PAIR_FILE = TOOLS / "_paired.jsonl"
+
+# Campos que R3 afeta (flip de sinal)
+R3_FLIP_FIELDS = {"zvanna", "ovanna", "zcvr", "ocvr", "cvroflow", "one_cvroflow"}
+
+# Campos que R5 afeta (charm 2*sqrt(T) -> 2*T)
+# Factor de correcao: T_medio observado ~ 0.5 dias = 0.00137 anos no cal set
+# 2*sqrt(T)/2/T = sqrt(T)/T = 1/sqrt(T) = 1/sqrt(0.00137) ~ 27
+# Nos valores observados: zcharm ratio ~ 0.001 (1/1000), ocharm ratio ~ 0.119 (1/8.4)
+# Apos R5: ambos multiplicados por ~sqrt(T)/T = 27 para o T tipico
+# Mas na pratica: zcharm pre-R5 ratio era ~0.001, ocharm ~0.119
+# Estimar: charm_posR5 = charm_preR5 / 27 (para zcharm, dte~0)
+#          ocharm_posR5 = ocharm_preR5 * (2*sqrt(Tmed)/2/Tmed) com Tmed~7dias/365
+T_MED_7D = 7.0 / 365.0
+R5_FACTOR_7D = (2.0 * np.sqrt(T_MED_7D)) / (2.0 * T_MED_7D)  # quanto menor o charm apos R5 (para 7DTE)
+# Para 0DTE, o fator eh drasticamente maior (604x), mas varia por strike.
+# Usamos uma aproximacao conservadora: aplicamos a razao observada nos pares.
+
+# Campos invariantes (nao afetados por R3 ou R5)
+INVARIANT_FIELDS = {
+    "zgr", "ogr", "agg_dex", "agg_call_dex", "agg_put_dex",
+    "net_dex", "net_call_dex", "net_put_dex",
+    "one_agg_dex", "one_agg_call_dex", "one_agg_put_dex",
+    "one_net_dex", "one_net_call_dex", "one_net_put_dex",
+    "gexoflow", "dexoflow", "one_gexoflow", "one_dexoflow",
+    "o_mlgamma", "o_msgamma", "z_mlgamma", "z_msgamma",
+    "zero_mcall", "zero_mput", "one_mcall", "one_mput",
+    "ocharm", "zcharm",  # R5 tratado separadamente
+}
+
+
+def load_pairs(date: str):
+    """Agrupa por (ticker, field) -> list de (orig, nosso)."""
+    g = defaultdict(list)
+    with open(PAIR_FILE, "r", encoding="utf-8") as fh:
+        for line in fh:
+            r = json.loads(line)
+            if r["date"] != date:
+                continue
+            g[(r["ticker"], r["field"])].append((float(r["orig"]), float(r["nosso"])))
+    return g
+
+
+def apply_r3(orig: np.ndarray, nosso: np.ndarray, field: str) -> np.ndarray:
+    """Aplica R3 (flip vanna) ao array nosso. Retorna v4-simulado."""
+    if field in R3_FLIP_FIELDS:
+        return -nosso
+    return nosso
+
+
+def apply_r5(nosso: np.ndarray, field: str) -> np.ndarray:
+    """R5 (charm 2*sqrt(T)->2*T) NAO pode ser simulado offline.
+
+    A magnitude da correcao depende de T (tempo ate expiracao) que varia
+    por strike (dias a anos convertidos). Sem a chain CBOE bruta (nao salva
+    nos captures), nao podemos rederivar. O R5 real esta aplicado no codigo
+    do servidor v4 e sera validado ao vivo na segunda-feira.
+
+    Esta funcao existe apenas para rastrear que R5 nao e simulado aqui.
+    Retorna o array inalterado.
+    """
+    return nosso
+
+
+def main(argv=None):
+    ap = argparse.ArgumentParser(description="Validacao offline R3+R5")
+    ap.add_argument("date", nargs="?", default="2026-07-24")
+    ap.add_argument("--summary", action="store_true", help="mostrar resumo salvo")
+    args = ap.parse_args(argv)
+
+    if args.summary:
+        sfile = TOOLS / "_validacao_v4.json"
+        if sfile.exists():
+            print(json.load(open(sfile)))
+        else:
+            print("Nenhum resultado salvo. Execute sem --summary primeiro.")
+        return
+
+    pairs = load_pairs(args.date)
+    print(f"\n=== Validacao R3+R5 — {args.date} ===\n")
+    print(f"{'campo':20s} {'n':5s} {'sp_v3':6s} {'sp_v4':6s} {'med_ratio_v3':12s} "
+          f"{'med_ratio_v4':12s} {'erro_v3':8s} {'erro_v4':8s} {'melhora':8s}")
+    print("-" * 90)
+
+    results = {"date": args.date, "fields": {}}
+    campos_vistos = set()
+
+    for (ticker, field), vals in sorted(pairs.items()):
+        if ticker != "NQ_NDX":
+            continue
+        arr = np.array(vals)
+        o = arr[:, 0]
+        n = arr[:, 1]
+
+        mask = (np.abs(o) > 1e-4) & (np.abs(n) > 1e-4)
+        o, n = o[mask], n[mask]
+        if len(o) < 10:
+            continue
+
+        # v4-simulado (R3 = flip sinal vanna; R5 = NAO simulado offline)
+        n4 = apply_r3(o, n.copy(), field)
+        n4 = apply_r5(n4, field)
+
+        campos_vistos.add(field)
+        sp_v3 = float(np.mean(np.sign(o) == np.sign(n)))
+        sp_v4 = float(np.mean(np.sign(o) == np.sign(n4)))
+        r3 = np.median(o / n) if np.all(n != 0) else 0
+        r4 = np.median(o / n4) if np.all(n4 != 0) else 0
+        err_v3 = float(np.median(np.abs(o - n) / np.where(np.abs(o) < 1e-6, 1, np.abs(o))))
+        err_v4 = float(np.median(np.abs(o - n4) / np.where(np.abs(o) < 1e-6, 1, np.abs(o))))
+        melhora = err_v3 - err_v4
+
+        cor_v3 = "v3_better" if melhora < -0.01 else "v4_better" if melhora > 0.01 else "same"
+        print(f"{field:20s} {len(o):5d} {sp_v3:6.2f} {sp_v4:6.2f} "
+              f"{r3:12.4f} {r4:12.4f} {err_v3:8.2f} {err_v4:8.2f} "
+              f"{melhora:+8.2f}")
+
+        results["fields"][f"{ticker}|{field}"] = {
+            "n": int(len(o)),
+            "sp_v3": sp_v3,
+            "sp_v4": sp_v4,
+            "med_ratio_v3": float(r3),
+            "med_ratio_v4": float(r4),
+            "erro_v3": err_v3,
+            "erro_v4": err_v4,
+            "melhora": melhora,
+        }
+
+    out = TOOLS / "_validacao_v4.json"
+    with open(out, "w", encoding="utf-8") as fh:
+        json.dump(results, fh, indent=2)
+    print(f"\nResultado salvo em: {out}")
+    print("(use --summary para reexibir)")
+
+
+if __name__ == "__main__":
+    main()

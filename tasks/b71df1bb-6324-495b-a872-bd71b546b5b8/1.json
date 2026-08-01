@@ -1,0 +1,9 @@
+{
+  "id": "1",
+  "subject": "Criar estrutura de pastas D:/SPECT/capturas-api",
+  "description": "Criar árvore destino: capturas-api/{gexbot-orig, gexbot-nosso, gexbot-indicator, gexbot-api, mitm-sessions, snapshots-rti, _meta}. Subpastas por data onde fizer sentido.",
+  "activeForm": "Criando estrutura de pastas",
+  "status": "completed",
+  "blocks": [],
+  "blockedBy": []
+}

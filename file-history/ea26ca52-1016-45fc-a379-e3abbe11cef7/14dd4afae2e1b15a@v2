@@ -1,0 +1,75 @@
+@echo off
+title IniciarRTILocal — cboe_server_v3
+color 0A
+cls
+
+:: ============================================================
+:: Verificar se ja esta rodando na porta 8081
+:: ============================================================
+netstat -ano | findstr "127.0.0.1:8081" | findstr "LISTENING" >nul 2>&1
+if %errorlevel%==0 (
+    color 0E
+    cls
+    echo.
+    echo  ============================================================
+    echo   AVISO: CBOE Server JA ESTA RODANDO na porta 8081!
+    echo  ============================================================
+    echo   Para encerrar use: taskkill /F /IM python.exe
+    echo   Depois clique novamente neste atalho.
+    echo  ============================================================
+    echo.
+    pause
+    exit
+)
+
+:: ============================================================
+:: Painel informativo
+:: ============================================================
+cls
+echo.
+echo  ============================================================
+echo   CBOE Server v3 — RTI-Local GEX/DEX Server
+echo  ============================================================
+echo   Porta  : 8081
+echo   Refresh: 60s
+echo   CSV    : D:\SPECT\RTI-Local
+echo   Versao : cboe_server_v3.py (24/Jul/2026)
+echo  ============================================================
+echo   CSVs carregados:
+echo     - NQ_NDX.csv
+echo     - QQQ.csv
+echo  ============================================================
+echo   Endpoints:
+echo     GET http://127.0.0.1:8081/indicator-api?action=validate
+echo     GET http://127.0.0.1:8081/indicator-api?action=data
+echo     GET http://127.0.0.1:8081/indicator-api?action=poll
+echo     GET http://127.0.0.1:8081/indicator-api?action=reload
+echo  ============================================================
+echo   COMANDOS UTEIS (copie e cole aqui mesmo):
+echo.
+echo     [1] Verificar porta ativa:
+echo         netstat -ano ^| findstr 8081
+echo.
+echo     [2] Verificar logs:
+echo         tail -50 /tmp/server_v3.log
+echo.
+echo     [3] Encerrar servidor:
+echo         taskkill /F /IM python.exe
+echo.
+echo     [4] Forcar recarga de dados:
+echo         curl http://127.0.0.1:8081/indicator-api?action=reload
+echo.
+echo  ============================================================
+echo   Seguranca:
+echo     - Verifica se a porta 8081 ja esta ocupada
+echo     - Inicia apenas se a porta estiver livre
+echo  ============================================================
+echo.
+echo   Iniciando cboe_server_v3.py na porta 8081...
+echo.
+
+cd /d D:\SPECT\RTI-Local\novo-servidor\barchart_integration
+
+python cboe_server_v3.py --refresh 60
+
+pause

@@ -1,0 +1,54 @@
+Isso resolve tudo — achei dois bugs reais e distintos, nenhum deles é "diretório não existia":
+
+Bug 1 — a captura rodou com CONFIGURAÇÃO ERRADA (quoting quebrado)
+
+O captura_stderr.log mostra o erro exato:
+
+$env:GBX_OUTPUT_DIR = D:\SPECT\GBX-ORIGIN-V3\Teste Geral\pareado\2026 ...
+CommandNotFoundException
+
+As aspas ao redor do caminho sumiram. O orquestrador-captura-pareada.ps1 monta o comando assim (linha 97-100):
+
+powershell
+Start-Process -FilePath "powershell.exe" `
+    -ArgumentList "-NoProfile -Command `"$ComandoCaptura`""
+
+Quando o $ComandoCaptura (que já tem aspas internas: $env:GBX_OUTPUT_DIR = "{0}") é embrulhado de novo dentro de -Command "...", o Windows reprocessa as aspas na hora de tokenizar o ArgumentList e elas se perdem — clássico problema de aspas aninhadas em Start-Process. Resultado: $env:GBX_OUTPUT_DIR nunca foi setado, e o script (confirmado no stdout.log) caiu no caminho padrão:
+
+[GBX-ORIGIN] Sessão iniciada. Gravando em: D:\SPECT\GBX-ORIGIN-V3\proxy_dumps
+[GBX-ORIGIN] Captura SEM FILTRO - todos os hosts serão gravados.
+
+Ou seja: os env vars (GBX_OUTPUT_DIR, GBX_ALLOWED_HOSTS) nunca chegaram no processo filho. O mitmdump rodou com os defaults internos do gbx_origin_capture.py, não com o que o orquestrador mandou.
+
+Bug 2 — mesmo corrigindo o quoting, o tráfego capturado hoje não é dado real da API
+
+Todas as ~2.500 linhas do stdout.log são a mesma coisa: requisições GET http://127.0.0.1:8081/indicator-api?... sendo mortas com Request destination unknown — o cliente (NinjaTrader/Proxier) está mandando a requisição diretamente pro próprio mitmdump (127.0.0.1:8081) como se fosse o host de destino, em vez de rotear através dele até 134.209.228.88:8080. Isso é configuração do Proxier na sua máquina, não do script — o mitmproxy não tem pra onde encaminhar porque o "destino" na requisição já é ele mesmo.
+
+Conclusão dura: nenhum dado real do indicador foi capturado hoje de manhã, independente do bug de quoting.
+
+Verificação rápida antes de qualquer conserto
+powershell
+Get-ChildItem "D:\SPECT\GBX-ORIGIN-V3\proxy_dumps" -Filter "*20260728*" -ErrorAction SilentlyContinue |
+    Select-Object Name, Length, LastWriteTime | Sort-Object LastWriteTime -Descending
+
+Se vier vazio ou só arquivos minúsculos, confirma que não teve captura real — coerente com os dois bugs.
+
+Fix do quoting (pro Bug 1)
+
+Trocar o Start-Process pra passar os env vars via -Environment do Start-Process não existe nativamente; a forma robusta é escrever um .ps1 temporário com o comando e chamar esse arquivo, evitando aspas aninhadas:
+
+powershell
+$scriptTemp = Join-Path $diaPasta "captura_cmd.ps1"
+@"
+`$env:GBX_OUTPUT_DIR = '$diaPasta'
+`$env:GBX_ALLOWED_HOSTS = '134.209.228.88'
+mitmdump -s "D:\SPECT\GBX-ORIGIN-V3\gbx_origin_capture.py" --allow-hosts "134\.209\.228\.88" --listen-port 8081
+"@ | Set-Content -Path $scriptTemp -Encoding UTF8
+
+$processoCaptura = Start-Process -FilePath "powershell.exe" `
+    -ArgumentList "-NoProfile -ExecutionPolicy Bypass -File `"$scriptTemp`"" `
+    -PassThru -WindowStyle Hidden `
+    -RedirectStandardOutput (Join-Path $diaPasta "captura_stdout.log") `
+    -RedirectStandardError (Join-Path $diaPasta "captura_stderr.log")
+
+Isso troca a linha 97-100 do orquestrador-captura-pareada.ps1. Antes de eu te passar o comando de edição exato, o Bug 2 é o que decide se vale a pena consertar o Bug 1 agora — sem resolver o roteamento do Proxier, mesmo corrigido o quoting a captura continuaria vazia. Você consegue confirmar no Proxier se o alvo configurado é 134.209.228.88:8080 (não 127.0.0.1:8081)? Essa configuração fica na interface do próprio Proxier, fora do que eu tenho acesso aqui.

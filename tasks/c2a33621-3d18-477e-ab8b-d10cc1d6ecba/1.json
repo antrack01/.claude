@@ -1,0 +1,9 @@
+{
+  "id": "1",
+  "subject": "Planejar otimização de processos Python + prevenção de zumbis",
+  "description": "Criar plano completo para: 1) script de start/stop seguro (PID file/lock), 2) limpeza de caches acumulados, 3) verificação de otimizações de CPU no servidor, 4) definir o que deve rodar (captura vs servidor vs ambos)",
+  "activeForm": "Planejando otimização de processos",
+  "status": "in_progress",
+  "blocks": [],
+  "blockedBy": []
+}

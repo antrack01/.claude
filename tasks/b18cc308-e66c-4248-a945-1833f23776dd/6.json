@@ -1,0 +1,9 @@
+{
+  "id": "6",
+  "subject": "Fase 1: Documentar schema exato da API dos captures",
+  "description": "Extrair schema de orderflow, classic_majors, state_majors, chain_strikes, greeks_strikes dos JSONs capturados",
+  "activeForm": "Documentando schema da API",
+  "status": "completed",
+  "blocks": [],
+  "blockedBy": []
+}

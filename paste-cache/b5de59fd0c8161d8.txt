@@ -1,0 +1,240 @@
+The following programming errors must be resolved before compiling
+NinjaScript File
+
+Error
+
+Code
+
+Line
+
+Column
+
+NTDataExporter.cs
+
+Termo de expressão inválido ".
+
+CS1525
+
+322
+
+43
+
+NTDataExporter.cs
+
+Erro de sintaxe: ". esperado
+
+CS1003
+
+322
+
+44
+
+NTDataExporter.cs
+
+Termo de expressão inválido '.
+
+CS1525
+
+331
+
+46
+
+NTDataExporter.cs
+
+Erro de sintaxe: ". esperado
+
+CS1003
+
+331
+
+47
+
+NTDataExporter.cs
+
+Termo de expressão inválido '.
+
+CS1525
+
+338
+
+51
+
+NTDataExporter.cs
+
+Erro de sintaxe: ".' esperado
+
+CS1003
+
+338
+
+52
+
+NTDataExporter.cs
+
+) esperado
+
+CS1026
+
+464
+
+35
+
+NTDataExporter.cs
+
+; esperado
+
+CS1002
+
+464
+
+36
+
+NTDataExporter.cs
+
+Termo de expressão inválido ")"
+
+CS1525
+
+464
+
+36
+
+NTDataExporter.cs
+
+; esperado
+
+CS1002
+
+464
+
+38
+
+NTDataExporter.cs
+
+)esperado
+
+CS1026
+
+465
+
+34
+
+NTDataExporter.cs
+
+; esperado
+
+CS1002
+
+465
+
+35
+
+NTDataExporter.cs
+
+Termo de expressão inválido ")"
+
+CS1525
+
+465
+
+35
+
+NTDataExporter.cs
+
+; esperado
+
+CS1002
+
+465
+
+37
+
+NTDataExporter.cs
+
+) esperado
+
+CS1026
+
+466
+
+32
+
+NTDataExporter.cs
+
+; esperado
+
+CS1002
+
+466
+
+33
+
+NTDataExporter.cs
+
+Termo de expressão inválido ")
+
+CS1525
+
+466
+
+33
+
+NTDataExporter.cs
+
+; esperado
+
+CS1002
+
+466
+
+35
+
+NTDataExporter.cs
+
+) esperado
+
+CS1026
+
+467
+
+33
+
+NTDataExporter.cs
+
+; esperado
+
+CS1002
+
+467
+
+34
+
+NTDataExporter.cs
+
+Termo de expressão inválido ")"
+
+CS1525
+
+467
+
+34
+
+NTDataExporter.cs
+
+; esperado
+
+CS1002
+
+467
+
+36
+
+NTDataExporter.cs
+
+'NinjaTrader.Gui.Chart.ChartControl' nao co
+
+CS1061
+
+548
+
+48

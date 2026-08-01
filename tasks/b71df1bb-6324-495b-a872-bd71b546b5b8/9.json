@@ -1,0 +1,9 @@
+{
+  "id": "9",
+  "subject": "Gerar README/índice final em capturas-api/_meta",
+  "description": "Documentar a nova estrutura, origem de cada subpasta, total de arquivos movidos, e citar de onde cada bloco veio (paper trail). Última etapa.",
+  "activeForm": "Documentando a nova estrutura",
+  "status": "pending",
+  "blocks": [],
+  "blockedBy": []
+}

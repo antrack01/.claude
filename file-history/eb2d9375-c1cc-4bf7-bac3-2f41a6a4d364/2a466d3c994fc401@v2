@@ -1,0 +1,17 @@
+$src = "D:\SPECT\ANÁLISES\ANALISE GAMMA\Niveis Gamma\Newtonsoft.Json.dll"
+$dst = "C:\Users\spect\Documents\NinjaTrader 8\bin\Custom\Newtonsoft.Json.dll"
+Write-Host "=== DLL ORIGEM (Nova) ==="
+$a = [System.Reflection.AssemblyName]::GetAssemblyName($src)
+Write-Host ("Name: " + $a.Name)
+Write-Host ("Version: " + $a.Version)
+Write-Host ("PublicKeyToken: " + ([BitConverter]::ToString($a.GetPublicKeyToken()) -replace '-',''))
+Write-Host ""
+Write-Host "=== DLL ATUAL no Custom ==="
+$b = [System.Reflection.AssemblyName]::GetAssemblyName($dst)
+Write-Host ("Name: " + $b.Name)
+Write-Host ("Version: " + $b.Version)
+Write-Host ("PublicKeyToken: " + ([BitConverter]::ToString($b.GetPublicKeyToken()) -replace '-',''))
+Write-Host ""
+Write-Host "=== COMPATIVEL? ==="
+if ($a.GetPublicKeyToken() -ne $b.GetPublicKeyToken()) { Write-Host "TOKEN DIFERENTE!" } else { Write-Host "Token igual" }
+if ($a.Version.ToString() -eq "13.0.0.0") { Write-Host "Eh v13.0.0.0 - PERFEITO" } else { Write-Host ("Versao: " + $a.Version) }

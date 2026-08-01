@@ -1,0 +1,252 @@
+# Sessão 31/Jul/2026 — Varredura completa: correções para novo `cboe_server_v?.py`
+
+> **Propósito deste documento:** relatório minucioso de TUDO que deve ser
+> revisado/implementado/atualizado para gerar um novo `cboe_server_v?.py`.
+> Resultado de varredura exaustiva (5 agentes paralelos) sobre as pastas
+> `D:\SPECT\GBX-ORIGIN-V3`, `D:\SPECT\RTI-Local\novo-servidor`,
+> `barchart_integration/`, `ATUALIZAÇÕES/`, `Opus 5/`, e memórias de sessão.
+>
+> **Requisito do usuário:** os arquivos `v2_modificado.py`, `v3.py`, `v4.py`,
+> os 3 `_CORRIGIDO*.py` **NÃO são duplicados** — cada um carrega correções
+> distintas que precisam ser consolidadas.
+
+---
+
+## PARTE 0 — Inventário dos arquivos-fonte varridos
+
+| Família | Arquivos | Papel |
+|---|---|---|
+| **Servidores atuais** | `novo-servidor\barchart_integration\cboe_server_v3.py` (3.328 linhas, porta 8081) | Servidor canônico principal ("v3.1") |
+| | `novo-servidor\barchart_integration\cboe_server_v4.py` (37 linhas, porta 8082) | SÓ entry point → carrega v3 via importlib |
+| | `novo-servidor\barchart_integration\cboe_server_v2_modificado.py` (3.271 linhas) | Variante Barchart (23/Jul, pré-R3/R5) |
+| **CORRIGIDOS (não-duplicados)** | `ATUALIZAÇÕES\cboe_server_v2_barchart_CORRIGIDO.py` (23/Jul 18:46, MD5 cd662b47) | Base — correções 1–5 |
+| | `ATUALIZAÇÕES\cboe_server_v2_barchart_CORRIGIDO (1).py` (24/Jul 00:48, MD5 8a6ce7d9) | Base + correção 0 (ratio diário) |
+| | `ATUALIZAÇÕES\cboe_server_v2_barchart_CORRIGIDO (2).py` (24/Jul 16:01, MD5 a04ee47c) | (1) + correção 6 (fórmulas spot²) + correção 7 (Barchart arquivado) |
+| **Originais raiz** | `GBX-ORIGIN-V3\cboe_server_v2_LIVE_20260715.py` (99.858 B) | ORIGINAL de 15/Jul (referência de base) |
+| | `GBX-ORIGIN-V3\cboe_server_v2.py` (104.106 B) | Família v2 |
+| | `RTI-Local\cboe_server_v2.py` | **VAZIO (0 B)** — não é comparativo real |
+| **Kernel autoritativo** | `Opus 5\conventions.py` (~21 KB) + `conventions01.py` | Fase 1 FECHADA (27/Jul). `conventions01` = código idêntico, só com docs a mais |
+| **Docs de decisão** | `Opus 5\ARCHITECTURE_rev2.md`, `RESOLUCAO-FINAL-SECAO8.md`, `addendum-opus5-corpus-final.md`, `nt8-gammetric-hibrido-fechamento-itens-1-4.md` | Decisões definitivas |
+| **Docs de análise** | `Análise claude opus 5.txt` (raiz), `Análises projeto cboe\*` (api-gexbot-referencia, cboe_server_next-referencia-consolidada-29jul, ARCHITECTURE, prompts, Site gexbot.txt, startup-guide) | Referência API + análises |
+| **CHANGELOGs/Diffs** | `ATUALIZAÇÕES\CHANGELOG-correcoes-23jul{,.md,(1).md,(2).md}`, `diff_correcoes_23jul{, (1)}.txt`, `revisar.txt`, `DESCOBERTA-arquitetura-gexbot-23jul.md` | Histórico de correções 23–24/Jul |
+| **Integração Barchart** | `novo-servidor\barchart_integration\barchart_client.py` (1.180 linhas), `field_table.py`, `calibration_v4.json`, `barchart_integration_archive.py` | Cliente CME/Barchart (ARQUIVADO 24/Jul) |
+| **Relatórios de validação** | `novo-servidor\relatorio_validacao*.txt`, `tools\_*.json`, `STATUS.md`, `PLANO.md` | 35 divergências numéricas abertas |
+
+**Cadeia de versões comprovada (diff `--strip-trailing-cr`):**
+- Base → (1): **exclusivamente** o bloco de ratio diário (correção 0).
+- (1) → (2): bloco FORMULA-1/2, bloco ARQUIVADO do Barchart, 8 hunks `spot*0.01`→`spot*spot*0.01*CONTRACT_MULT`, `calc_overnight_levels` delta→delta×OI, remoção `ZGR_CALIB=19.3` no caminho QQQ.
+- MD5s todos distintos → **os 3 CORRIGIDO não são duplicados** (confirmado pelo usuário).
+- `DESCOBERTA-arquitetura-gexbot-23jul.md` e `(1)` são cópias idênticas (mesmo MD5).
+
+---
+
+## PARTE 1 — CORREÇÕES NUMERADAS DO CHANGELOG (23–24/Jul) — CONSOLIDAR OBRIGATORIAMENTE
+
+| # | Etiqueta | Correção | Onde está |
+|---|---|---|---|
+| **0** | `[DEFINITIVO]` | **Ratio QQQ→NQ congelado por dia de pregão.** Antes recalculava `ratio = nq_spot/spot_qqq` e reatribuía `RATIO_NDX_QQQ_FALLBACK` a cada ciclo (jitter). Depois fixa na 1ª leitura válida do dia (`_ratio_daily_date/_ratio_daily_value`); `--ratio` também trava o dia. Replica o ajuste manual diário do indicador NT8. | (1).py, (2).py, v3 |
+| **1** | `[P0-1]` | **Fallback Barchart travado.** Falha permanente mantinha `_barchart_was_ok=True` para sempre. Contador `_barchart_fail_streak` com `BARCHART_MAX_FAIL_STREAK=4`: falha <4 ciclos → mantém último dado bom; ≥4 → degrada de fato. | 3 versões |
+| **2** | `[P0-2]` | **Filtro 0DTE silencioso.** Quando `df[df.dte<=0]` vazio, zgr/zcvr caíam p/ chain inteiro silenciosamente. Agora loga `_zero_dte_degraded` WARNING explícito. **Decisão em aberto:** publicar ou não o campo nesse estado. | 3 versões |
+| **3** | — | **Sinal Vanna inconsistente.** `build_greeks_strikes` estava call=+1/put=−1 (holder) vs `FlowCalculator` call=−1/put=+1 (dealer). Corrigido p/ dealer perspective em TODOS os pontos (R3). | 3 versões; v3 alinhado nos 4 pontos |
+| **4** | `[P1]` | **Diagnóstico DTE do Barchart.** Log de `dte.value_counts()` por ciclo (suspensão: expiration sem efeito real no Barchart — não resolvida). | 3 versões |
+| **5** | `[P1]` | **Chamada duplicada `get_session_static()`** removida. | 3 versões |
+| **6** | `[FORMULA-1/2]` | **Fórmulas GEX/DEX.** História: 23/Jul aplicou doc pública `GEX=100×γ×OI×S²×1%`, `DEX=100×Δ×OI×S` **com ×100** → ERRADO (API usa escala sint32, `CONTRACT_MULT=1.0`). 24/Jul reverteu ×100 e manteve só o 2º fator de spot: **GEX = γ×OI×spot×spot×0.01×CONTRACT_MULT** (CONTRACT_MULT=1.0). Validado com teste sintético (net_gex=950.000 bate). **Ressalva:** validação foi sintética, não contra captures reais. | Somente (2).py (8 hunks) |
+| **6c** | — | **DEX overnight:** `calc_overnight_levels` passou de `delta` puro para `delta×OI` (faltava OI). | (2).py |
+| **6d** | — | **Remoção `ZGR_CALIB=19.3` no caminho QQQ** (era compensação da fórmula errada). ⚠️ Aplicação PARCIAL: fallbacks NDX real / QQQ-scaled ainda dividem por 19.3 (linhas 3022/3051 do (2).py). | (2).py |
+| **7** | `[ARQUIVADO]` | **Barchart rebaixado** a pesquisa/arquivo. `USE_BARCHART` default False; `--use-barchart` loga WARNING. | (2).py; v3 removeu totalmente |
+
+**Regras absolutas (startup-guide, NUNCA reverter):** `id=int, timestamp=int, spot=float`; `entry[1]=net_gex_vol, entry[2]=net_gex_oi`; `strikes_json` como STRING (ParseFlatJson não lê arrays aninhados); `greeks_strikes` 7 elementos; `chain_levels` ordena por `s[1]` (volume); `R5: charm=-gamma*d2*oi/(2*T)` NUNCA `2*sqrt(T)`; `R3 ativo`; `NUNCA reaplicar calibração 19.3×`; `REGRA RATIO-1: NUNCA reatribuir RATIO_NDX_QQQ_FALLBACK automaticamente`.
+
+---
+
+## PARTE 2 — KERNEL AUTORITATIVO (conventions.py, Fase 1 fechada) — CONSTANTES DEFINITIVAS
+
+| Constante | Valor | Status | Relevância |
+|---|---|---|---|
+| `GEX_SPOT_EXPONENT` | **2** (revertido de 1) | [CALIBRADO] b=2: razão NQ/QQQ 0,568 vs 0,616 (erro ~8%); b=1 erra 45× | ALTA |
+| `CONTRACT_MULT_AGGREGATE` | **1.0** (×100 só em orderflow) | [CALIBRADO] / [DERIVADO] | ALTA |
+| `CONTRACT_MULT_ORDERFLOW` | **100.0** | [DERIVADO] isolado no orderflow | ALTA |
+| `EXPOSURE_NORMALISER` | `{"NQ_NDX":None,...}` — sentinela que FALHA em runtime sem `allow_uncalibrated=True` | **[INDETERMINADO]** | ALTA |
+| `VANNA_VOL_INCREMENT` | 0.01 (permanece) | **[NÃO VALIDADO]** — razões 3,0000/2,0000 do QQQ = artefato de quantização | ALTA |
+| `STATE_FACTOR` | 0.25 **REFUTADO como constante** (medido 0,15 zero/0,06 full; classificado só) | [REFUTADO] | ALTA |
+| Basis NDX→NQ | **ADITIVO** (offset caixa/futuro, resíduo único mod 5, passos 5/10/25) | forma [CALIBRADO]; regra de atualização [INDETERMINADO] | ALTA |
+| `SUPPORTED_TICKERS` | `{NQ_NDX, NDX, QQQ}` — `require_supported_ticker()` barra em runtime | [DERIVADO] | ALTA |
+| Array opaco `[b0,b1,b2]` | `opaque_0/1/2` — **PROIBIDO nomear** (H_A/H_B/H_C todas refutadas em 382.020 strikes) | [DERIVADO] | ALTA |
+| `val1`/`val2` | = **IV** (100% idêntico entre greek_types, n=63.881) | [DERIVADO] | MÉDIA |
+| `DEFAULT_LIQUIDITY` | `dict(volume_quantile=0.10, oi_quantile=0.10, combine="or")` — **UNIÃO, nunca interseção** | [DERIVADO] | ALTA |
+| `GREEKS_PERIOD_AVAILABLE` | só `{zero}` (2.920 payloads, limite estrutural) | [DERIVADO] | MÉDIA |
+| `GREEKS_STRIKES_ORDER_GUARANTEED` | **False** (ordem muda entre ciclos) | [DERIVADO] | MÉDIA |
+| `PUBLISHED_DECIMALS` | 2 (22,8% strikes QQQ colapsam a 0,00) | [DERIVADO] | MÉDIA |
+| `KNOWN_SCALE_FACTORS` | ×100, ÷100, 0.25, 8760, 604.0 (charm 2√T vs 2T), 9.0 (sint32 GEX), 41.155 (ratio não-preço) | catálogo do classificador | MÉDIA |
+| `BASIS_MAX_AGE_S` | **conventions.py ainda tem 900 [ARBITRÁRIO]** — sessão decidiu **300 [CALIBRADO]** | ⚠️ defasagem (ver Parte 4) | ALTA |
+| `RATIO_NDX_QQQ_FALLBACK` | 41.155 [CALIBRADO] (usar só p/ fallback QQQ→NDX) | [CALIBRADO] | MÉDIA |
+| `GEX_PCT_MOVE` | 0.01 [DERIVADO] | ALTA | |
+
+**Sinal de dealer (`_DEALER_SIGN`, 11 invariantes HARD a 100% em 105 ciclos):**
+- GEX: CALL +1.0, PUT −1.0
+- DEX: CALL −1.0, PUT +1.0 → `agg_call_dex ≤ 0 ≤ agg_put_dex` em 105/105, identidade exata `agg_dex == agg_call_dex + agg_put_dex`
+- VANNA (R3): CALL +1.0, PUT −1.0
+- CHARM: CALL +1.0, PUT −1.0
+
+**Fórmulas R3/R5/R6 (decididas):**
+- **R3 (vanna)**: flip ovanna — `sp_invertido 0.79 → net = call_vex - put_vex` (366 captures). call=+1, put=−1.
+- **R5 (charm)**: denominador **`2Tσ√T`** (não `2√T`). `CEX = sign·m·charm_ano·OI·S/(365·24)`. zcharm: 8398 → −46,8 (range API [−89,+12]). Dimensional: charm = 1/tempo exige T no denominador.
+- **R6 (S²)**: **REFUTADO como solução de magnitude no v3.1** (S² puro explodiria ~10⁶×). Reconciliado: expoente 2 é o parâmetro calibrado; a escala absoluta vem do `EXPOSURE_NORMALISER` (indeterminado), NUNCA de mudança de expoente nem de fator `/9` compensatório.
+- **SINT32 chain_strikes**: GEX/9, DEX/113; zgr QQQ/9, NDX/0.9.
+
+**Guarda estrutural:** `test_no_magic_signs.py` quebra o build se qualquer outro módulo tiver literais ×100, ×0.25, 41.155 ou tabela de sinal inline.
+
+---
+
+## PARTE 3 — ACHADOS DO OPUS 5 QUE MUDAM O DESENHO (novos, fora do v3)
+
+### 3.1 Fator 41,16 — zero_gamma NQ derivado de QQQ (NUNCA nativo sobre NDX)
+- `zero_gamma_NQ_NDX = zero_gamma_QQQ × 41,16` confirmado em **104/104** linhas pareadas (15/Jul; ratio 41,1550; 25/Jul 41,39).
+- Um erro de 73 pts no QQQ (615 vs 688) vira ~3.000 pts no NQ.
+- **Workflow real NT8:** 2 indicadores `RetailTraderPointV3_Local` no gráfico — 1º com ticker NQ_NDX (ratio 1 fixo, ladders habilitados); 2º com ticker QQQ (ratio atualizado **manualmente uma vez ao dia**); + `RT_OptionsSentiment_Local` em painel separado.
+- **Consequência schema:** `computed_in` OBRIGATÓRIO no zero_gamma (declarar espaço onde o nível nasceu). Produtor emite preço já em `price_space:"NQ_FUT"`; addon NUNCA converte espaço de preço.
+
+### 3.2 Dois zero_gamma diferentes — o servidor serve a versão QUEBRADA
+- API devolve `zero_gamma` no payload `chain_strikes` (correto, ≤1,3% do spot): ex. 07-23 `28716.25...`; 07-24 `28283.92` (0,07%).
+- Servidor recalcula via `calc_structural_levels()` = **cumsum do net_gex_vol** → outliers intermitentes −11% a −70% (ex. **8469.89 com spot 28.128**; 25413.18 congelado).
+- Causa raiz provável: filtro de liquidez por INTERSEÇÃO colapsando nas walls (no LIVE); v3 já usa OR hardcoded linha 706 mas **sem constante `DEFAULT_LIQUIDITY`**. Hipótese do greeks desordenado **DESCARTADA** (DataFrame CBOE já vem ordenado).
+- **Correção decidida:** inverter autoridade — API como autoritativo; cumsum vira `zero_gamma_recomputed` + `zero_gamma_discrepancy_pct`; discrepância acima de limiar → AuditLog, nunca plotado.
+- **Regra dura:** nunca `zero_gamma = spot` (clamp 3% é fabricação); emitir `zero_gamma = None` + `degraded=true` + auditoria. Asserções de sanidade: `min(strikes) ≤ zero_gamma ≤ max(strikes)`; `|zero_gamma−spot|/spot ≤ banda`; strikes ordenado antes de qualquer cumsum.
+- **Contraste de regime** na seleção de raiz: escolher cruzamento que maximiza `mean(perfil acima) − mean(perfil abaixo)` (descarta "primeiro cruzamento"/"mais próximo do spot"; cruzamento espúrio em 29579.76 ignorado pela API).
+
+### 3.3 state_* fabricadas em 3 camadas — "artefato auto-confirmante"
+- 4 colunas `state_*` = cópias do classic em: (1) `calc_gex_levels` (comentário `# state_* (cópias para compatibilidade NT)`); (2) `scale_levels_to_nq` re-copia; (3) `write_csv` com fallback duplo `mpos_vol → z_mlgamma → 0`.
+- API real: `sum_gex_oi=0.0`, `major_pos_oi/major_neg_oi=0.0`, `zero_gamma=0.0` em **100%** dos state.
+- **Decisão:** remover colunas `state_*` das 3 camadas SIMULTANEAMENTE (corrigir 1 não resolve — valor copiado passa adiante). Séries MajorPos(st)/MajorNeg(st) saem do renderer. State entrega só `major_pos_vol/major_neg_vol/sum_gex_vol` → usar como **sinal de regime** (`regime.gex_vol_sign`), nunca série própria.
+
+### 3.4 Caminho A — EXPOSURE_NORMALISER
+- Γ calculado por **Black-Scholes** a partir da IV do `greeks_strikes` (val1 call / val2 put) + K, S, T (de min_dte/sec_min_dte). **Não precisa da chain CBOE crua.**
+- Invariante: `gex_oi(t)/[Γ(t)·S(t)²] = k·OI·0.01 = constante` (strike fixo). Restringir a `|gex_oi| > 0.05` (quantização colapsa 22,8% do QQQ); só `greek_type=gamma`.
+- **Normalizador NÃO é escalar por ticker** — depende de DTE e hora da sessão (0DTE vs 22 DTE difere 2–3 ordens). Assinatura: `exposure_normaliser(ticker, dte, session_time)`. (Ainda [INDETERMINADO].)
+- **Caminho A′ (concluído):** Σ(strikes) ≈ sum_gex_* com erro ≤0,04% — **não há fator de escala pós-agregação**; a discrepância caçada (4.747 vs 31) está na fórmula POR STRIKE.
+
+### 3.5 Array opaco — SEMÂNTICA RESOLVIDA (muda conventions.py!)
+- inner do chain_strikes tem **5 slots** (idx=3); greeks_strikes tem **3 slots** (idx=4).
+- **Resolução:** `b[k+1](t) = b[k](t−300s)` — histórico defasado em grade de ~300 s; `b0≈v1(t−1min)`, `b1≈t−5min`, `b2≈t−10min`, `b3≈t−15min`, `b4≈t−20min`. 6 coincidências de valor exato em 291–302 s.
+- H_B foi refutada **medindo no lugar errado** (lag 1–3 ciclos = 11–33 s; lag real = 300 s ≈ 27 ciclos). Cadência de poll ~11 s.
+- Zeros isolados (b3=0) = falhas de escrita do buffer → **Absent, nunca 0**.
+- ⚠️ `conventions.py` arquivado ainda tem `OPAQUE_TRIPLE_SEMANTICS = "DESCONHECIDA"` [DERIVADO] — **atualizar para [CALIBRADO]**.
+- `major_long_gamma/major_short_gamma` vêm do endpoint greeks (por greek_type, até 8 séries), valores off-grid (interpolados) → LevelKey precisa de campo `greek`.
+
+### 3.6 BASIS — período de re-quantização MEDIDO ≈ 900 s → limiar 300 s
+- Transições do basis em ~766/900/897/890 s (n=4, run contíguo 3457 s em 15/Jul). `BASIS_MAX_AGE_S=900` coincide com o período que protege ("pior valor possível").
+- **Decisão:** `BASIS_MAX_AGE_S = 300` [CALIBRADO] + `basis.refresh_period_s` no schema. ⚠️ conventions.py arquivado ainda tem 900.
+- Gate adicional: se `strike_residual` do ciclo atual ≠ anterior → basis reestimado → fresh independentemente da idade.
+- Basis ADITIVO: resíduo único mod 5 por ciclo (07-23: 1,41→0,90→4,26; 07-24: 2,55→4,45→0,94); passos 5/10/25.
+
+### 3.7 Prefixos z_*/o_*/one_*/zero_* — renomeação e `Period.ONE` refutado
+- `o_*` = `one_*` = "OI + FULL chain" (dois prefixos, mesmo conceito). `z_*` = volume + 0DTE; `zero_*` = OI + 0DTE; `zgr/ogr/zcvr/ocvr` = ALL DTEs (prefixo DTE mente).
+- `Period.ONE` (1DTE): **0 ocorrências em 3.422 payloads** — enum morto, REMOVER ou marcar [REFUTADO].
+- Tabela de renomeação: `z_*→vol0_*`, `o_*→oifull_*`, `one_*→oifull_*` (colapsar), `zero_*→oi0_*`, `zgr/ogr→vol_*`, `zcvr/ocvr→oi_*`.
+- ⚠️ Conflito: análise Opus 5 diz prefixo `o` = "one/next expiry" (doc oficial: ogr = "Next Expiry Net GEX"); 24/Jul redefiniu zgr como all-DTE (fudge 10× QQQ/NDX, `_flow_scales zgr 0.9`). **Decisão necessária no novo servidor.**
+
+### 3.8 Outros achados estruturais
+- **Call Wall (Major+OI)**: 3 definições concorrentes (`zero_mcall`, `mpos_oi`, `one_mcall`). Para o Gammetric (OI acumulado dias/semanas) → **`one_mcall`/`one_mput`** (OI cadeia completa = `oifull_*`).
+- **Major±Vol não respeita ordenação** (07-24 19:59:47: major_pos_vol=28290.94 < major_neg_vol=28320.94, spot 28281.48) — nunca assumir Pos acima/Neg abaixo.
+- **state chain**: só `major_pos_vol/major_neg_vol/sum_gex_vol`; `build_chain_strikes` v3 força `zero_gamma=0.0` p/ state/zero (linhas 1619–20) — reproduz a API, ok.
+- **Zero gamma salta centenas de pontos** (435 pts / 1740 ticks em 48 s) — classificador usa múltiplos de `strike_spacing` (Jumped ≥1×, Drifting <1×), absorve re-quantização do basis como Drifting.
+- **Flattener descartou `sum_gex_oi`** (valores reais −1497.549, −2897.511) → `regime.gex_oi_sign` não é derivável do CSV atual. **Adicionar linha no write_csv.**
+- **CBOE atrasada ~15 min** no tier gratuito → `*_oflow` devem carregar `latency_class=DELAYED_15M`; pareamento 5 s com API real é ilusório.
+- **QQQ multi-listado (17 exchanges)**: volume parcial (viés `*_vol`), OI consolidado OCC (imune). NDX listado exclusivo CBOE → cobertura completa.
+- **ETag/If-None-Match + polling 10s** (payload QQQ 5,7 MB); gap guard: se Δt > 3× período, marcar slots `None` (serializador emite 0, como a API faz em strikes novos).
+- **Sem suavização/EMA por padrão** (mascara bugs de escala — permitiu o fudge ÷9 sobreviver).
+- **state não é reproduzível do CBOE gratuito** (exige classificação de orderflow tick-a-tick) → publicar `synthetic=true` ou não publicar.
+- **Runbook:** até 90 s serve último snapshot `STALE`; 90–300 s `DEGRADED_PROXY` (QQQ×ratio); >300 s HTTP 503. Degradação nunca silenciosa. DriftMonitor: FIELD_FROZEN (congelamento 6 ciclos), salto escala >log(3), inversão agg_dex <0,6/30min = informativo.
+
+---
+
+## PARTE 4 — DEFASAGENS CRÍTICAS ENTRE DOCUMENTOS E conventions.py ARQUIVADO (verificar ao implementar)
+
+| # | Item | conventions.py arquivado | Decisão da sessão | Ação |
+|---|---|---|---|---|
+| 1 | `BASIS_MAX_AGE_S` | 900 [ARBITRÁRIO] | 300 [CALIBRADO] | Atualizar |
+| 2 | `OPAQUE_TRIPLE_SEMANTICS` | "DESCONHECIDA" [DERIVADO] | Histórico defasado 300 s [CALIBRADO] | Atualizar (largura 5/3, zeros=Absent) |
+| 3 | `GEX_SPOT_EXPONENT` | 2 (correto) | 2 | ARCHITECTURE_rev2 ainda documenta 1 — corrigir doc |
+| 4 | `state_*` | — | Remover das 3 camadas | Não implementado no v3 write_csv |
+| 5 | `sum_gex_oi` | — | Linha nova no flattener | Ausente no v3 |
+| 6 | `computed_in`/`price_space`/`basis.refresh_period_s`/`flags` | — | Schema fechado | Produtor Python ainda a construir |
+| 7 | `R6/19.3` | — | Não reaplicar | (2).py ainda tem `/19.3` nos fallbacks NDX (3022/3051) |
+
+---
+
+## PARTE 5 — CONTRADIÇÕES ENTRE DOCUMENTOS (o novo servidor PRECISA decidir explicitamente)
+
+| # | Tema | Fonte A | Fonte B | Estado |
+|---|---|---|---|---|
+| 1 | **zero_gamma** | api-gexbot-referencia/startup-guide: CUMSUM + all DTEs + clamp 3% | Opus 5: cruzamento do PERFIL POR STRIKE, spline, contraste de regime, NUNCA spot | Contraditório; consolidado 29/Jul ainda repete cumsum. Decisão: API autoritativo + recomputed |
+| 2 | **inner array chain_strikes** | api-gexbot-referencia: call/put/dex | Site gexbot + Opus 5: priors GEX por volume [1,5,10,15,30 min] | Resolvido → priors (Parte 3.5) |
+| 3 | **NetValue [−200,200]** | v2/v3 regra absoluta | Opus 5: refutado, remover (não-estacionário, quebra inner[0]≈entry[1]; com $MM barras saem 0–200px naturalmente) | Contraditório |
+| 4 | **zgr/o_* janela** | 24/Jul: all-DTE | Doc oficial: "one = next expiry" | Contraditório (Parte 3.7) |
+| 5 | **Vanna sign** | R3 call=+1/put=−1 (consolidado, NUNCA reverter) | Opus 5: falso dilema (vanna_call≡vanna_put por paridade; sinal dado por −d2) | Contraditório |
+| 6 | **Charm** | R5 `−γ·d2·OI/(2T)` (regra absoluta) | Opus 5: dimensionalmente incorreto (falta S·σ·√T); 2 bugs quase se cancelavam | Contraditório |
+| 7 | **VEX** | forma incremental Δσ=0.01 [NÃO VALIDADO] | doc oficial + Opus 5: ×(−IV_strike) validado por razão (erro 0,27%) | Contraditório |
+| 8 | **Expoente spot** | — | **RESOLVIDO = 2** (27/Jul) | Único ponto com resolução final |
+| 9 | **Perspectiva agg** | dealer (`_DEALER_SIGN`) | Opus 5: cliente/flow (call−/put+ é regime, não identidade) | Contraditório |
+| 10 | **state** | classic × 0.25 | refutado em TODOS (0,15–0,32; sinais opostos) | Resolvido → refutado |
+
+**Hierarquia de autoridade (declarada no consolidado 29/Jul):** `conventions.py` (Fase 1, 27/Jul) > Seção 8 final > `ARCHITECTURE_rev2.md`.
+
+**Itens em aberto (Seção 8):** item 2 (magnitude vanna/charm), item 5 (semântica array opaco — AGORA RESOLVIDA, ver 3.5), item 6 (corpus QQQ fraco), item 7 (sem chain CBOE crua pareada por timestamp).
+
+---
+
+## PARTE 6 — PROBLEMAS CONHECIDOS NO v3 (bugs ativos no servidor canônico)
+
+1. **zero_gamma cumsum falhando**: `net_gex_vol` sempre negativo → cumsum nunca cruza → retorna borda da chain (strike alto). Clamp 3% corrige o campo `zero_gamma` mas `GAMMA FLIP ESTRUTURAL` sai sem clamp → outlier.
+2. **Outlier 8469.89**: filtro de liquidez (intersecção no LIVE; v3 tem OR inline linha 706, sem constante `DEFAULT_LIQUIDITY`). Semântica do percentil alterada: LIVE usa `quantile(0.20)` (top 80%), v3 usa `np.percentile(..., 80)` = 80º percentil (top 20%) — filtro muito mais restritivo.
+3. **state_\* fabricadas em 3 camadas** (Parte 3.3) — inclui `scale_levels_to_nq` sobrescrever após escalar.
+4. **`delta_pos_vol`/`delta_neg_vol` sempre 0** (linhas 919–920).
+5. **Regressão PATCH#FASE1-B2C**: v3 grava `*_gamma_is_bs` mas NUNCA lê → strikes com gamma BS-recalculado voltam ao vanna/charm → oscilação com spot a cada 60s (LIVE excluía).
+6. **`one_mcall=mpos_oi`** dentro de `calc_gex_levels` (linha 859) é cópia 0DTE; só o merge com `levels_o` conserta.
+7. **`_flow_scales NDX zgr 0.9`** hardcoded (linha 2927) — calibração, não universal.
+8. **`FlowCalculator.CONTRACT_MULT=100` leftover** em v2_modificado (assimetria vs `calc_dex_levels` sem mult). No v3 foi corrigido p/ 1.0.
+9. **Swaps pendentes da validação 21/Jul** (35 falhas em 44.888 checks): `sum_gex_oi/sum_gex_vol` cruzados; `major_pos_vol` API=715 vs nosso strike=730; `major_positive` API=715 vs max_net=88.13; gexoflow/dexoflow análise temporal divergente; `zero_gamma` ausente em orderflow (16 esperados).
+10. **Caminho v4**: injeta porta 8082 e carrega v3 — é o MESMO código (R5+R3 editados direto no v3).
+
+---
+
+## PARTE 7 — ESCOPO E CONTRATO PARA O NOVO SERVIDOR (resumo executivo)
+
+**Ingestão (confirmada):** `https://cdn.cboe.com/api/global/delayed_quotes/options/{_NDX,QQQ}.json` — HTTP 200; `data.current_price`; `parse_osi` 100% (16.418/12.768 contratos); campos `option, open_interest, volume, iv, delta, gamma, bid, ask`; bônus `theta, vega, rho, theo`. Ressalvas: γ quantizado 1e-4 (NDX)/2e-3 (QQQ); 0DTE degenerado em fim de semana; atraso ~15 min.
+
+**O que o novo servidor DEVE ter:**
+1. `conventions.py` atualizado (BASIS_MAX_AGE_S=300, OPAQUE resolved, STATE_FACTOR só classificador, DEFAULT_LIQUIDITY combine="or").
+2. `require_supported_ticker()` no ponto de entrada (v3 não chama — permitia emitir SPX/SPY).
+3. `zero_gamma`: API como autoritativo + `zero_gamma_recomputed` + discrepância; NUNCA clamp→spot; `None`+degraded.
+4. Remover colunas `state_*` (3 camadas); state só como sinal de regime.
+5. `computed_in` obrigatório; `price_space`; `basis.refresh_period_s`; `flags.degraded`; `flags.vanna_charm_unvalidated`; `history` (5–10 leituras).
+6. `sum_gex_oi` no CSV (flattener).
+7. `0.0` como sentinela de ausência → emitir `None`/omitir (regra V8).
+8. Sinal: tabela única `_DEALER_SIGN` (test_no_magic_signs guard).
+9. Serializar `b0..b4` (chain, 5 slots) e `b0..b2` (greeks, 3 slots); zeros isolados = Absent.
+10. `period=one` removido do enum; renomeação `vol0_*/oifull_*/oi0_*`; Major±OI = `one_mcall/one_mput` (cadeia completa).
+11. Ratio QQQ→NDX congelado 1×/dia (correção 0), `RATIO_NDX_QQQ_FALLBACK=41.155` só fallback.
+12. GEX = `γ×OI×S²×0.01×CONTRACT_MULT` (CONTRACT_MULT=1.0); DEX = `−Σ(Δ×OI)`; overnight `delta×OI`.
+13. Filtro de liquidez UNIÃO com constante `DEFAULT_LIQUIDITY`; corrigir semântica do percentil (LIVE vs v3).
+14. Normalizador `exposure_normaliser(ticker, dte, session_time)` (sentinela falha ruidosa).
+15. Correção B2-C (excluir `*_gamma_is_bs` do vanna/charm) — regressão do v3.
+16. Revalidar GEX/DEX contra captures reais antes de produção (validação foi sintética).
+17. `chain_strikes` inner como STRING JSON; greeks_strikes 7 elementos; strikes_json STRING.
+
+**Fontes de referência principais para o novo arquivo:** `barchart_integration\cboe_server_v3.py` (base canônica), `ATUALIZAÇÕES\cboe_server_v2_barchart_CORRIGIDO (2).py` (fórmula spot² + correções), `Opus 5\conventions.py` (kernel), `nt8-gammetric-hibrido-fechamento-itens-1-4.md` (schema), `Análise claude opus 5.txt` (refutações), `relatorio_validacao_numerica.txt` (35 divergências abertas).
+
+---
+
+## PARTE 8 — PRÓXIMOS PASSOS (dependências)
+
+1. **Decidir as 10 contradições da Parte 5** (especialmente zero_gamma, R5/R6/R3 vs Opus 5, VEX Δσ vs −IV, perspectiva agg).
+2. **Atualizar conventions.py** (4 defasagens: BASIS 300, OPAQUE [CALIBRADO], GEX_SPOT_EXPONENT doc, state_*).
+3. **Gerar o novo `cboe_server_v?.py`** com o escopo da Parte 7, base v3 + correção 6 + correções 0–5,7.
+4. **Revalidar** contra captures reais (comparar_ground_truth_spect.py).
+5. Retomar o prompt do Fable 5 para revisar o trabalho + finalizar o Gammetric híbrido (pendente da sessão anterior).
+
+---
+
+## Anexo — Contradição no arquivo `cboe_server_v4 - Copia.txt`
+- Existe APENAS em `D:\SPECT\GBX-ORIGIN-V3\Análises projeto cboe\cboe_server_v4 - Copia.txt` (não existe em `RTI-Local\novo-servidor\ATUALIZAÇÕES\`).
+- É o entry-point que injeta `--port 8082` e carrega v3 via `importlib` — sem lógica própria.

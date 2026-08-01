@@ -1,0 +1,62 @@
+---
+name: sessao-22jul2026-noite
+description: Sessão noite 22/Jul — fix string→float types, pre-load CSV types, ladder pronto pra testar
+metadata:
+  type: session_resume
+  date: 2026-07-22
+---
+
+# Sessão — 22/Jul/2026 (17:00-17:30 BRT)
+
+## Contexto
+Mercado fechado, NinjaTrader restartado. Investigar por que ladder não renderiza.
+
+## Diagnóstico
+**Causa raiz**: Todos os campos numéricos do orderflow (zgr, gexoflow, zero_gamma, agg_dex, etc.) eram retornados como STRING pelo JSON — NT espera FLOAT.
+
+**Origem**: Função `_f()` no `write_csv()` (linha 2139) convertia tudo pra string via `str(round(float(v), decimals))`.
+
+## Correções Aplicadas
+
+### Fix 1: Helper `_f()` — string → float
+**Arquivo**: `cboe_server_v2.py` linha 2139
+**Antes**: `def _f(v, decimals=2) -> str: return str(round(float(v), decimals))`
+**Depois**: `def _f(v, decimals=2) -> float: return round(float(v), decimals)`
+**Efeito**: csv.DictWriter chama `str()` automaticamente — CSV continua funcionando.
+
+### Fix 2: Pré-load CSV — conversão de tipos
+**Arquivo**: `cboe_server_v2.py` linha 2808-2847
+**Problema**: `of_data = {k: row.get(k, "0") for k in CSV_HEADER}` — tudo string do CSV.
+**Correção**: Loop de conversão pós-criação:
+- `datetime/date/ticker`: mantém string
+- `id/timestamp`: `int(float(v))`
+- demais: `float(v)`
+**cm_data/sm_data**: Adicionar `id`, `timestamp=int`, `spot=float`, etc.
+
+### Fix 3: Pré-load classic_majors/state_majors — adicionar `id`
+**Problema**: cm_data/sm_data do pré-load não tinham campo `id`.
+**Correção**: Extrair `id` do CSV ou gerar `_ts_int * 1000`.
+
+## Estado Final (17:30 BRT)
+```
+orderflow:     466 records — 0 str, 466 int id ✅
+classic_majors: 466 records — 0 str, 466 int id ✅
+state_majors:  466 records — 0 str, 466 int id ✅
+Todos campos numéricos: float ✅
+```
+
+## Resultados dos Testes
+- **Validate**: ✅
+- **Poll**: ✅ (retorna dados com tipos corretos)
+- **Todos endpoints**: formatos corretos
+- **chain_strikes/greeks_majors/chain_levels**: vazios (mercado fechado — só populam via fetch)
+
+## Pendências para Amanhã
+1. **Testar ladder no NT** — com NT restartado + tipos corrigidos, deve renderizar
+2. **Verificar zgr calibrado** — novos ciclos vão escrever zgr/19.3 no CSV
+3. **zero_gamma** — funcionando (cumsum volume-based near spot), monitorar
+
+## Sessões Relacionadas
+- [[cboe-server-v2]] — Projeto documentação
+- [[sessao-22jul2026-resume]] — Manhã 22/Jul
+- [[sessao-22jul2026-tarde]] — Tarde 22/Jul

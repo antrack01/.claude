@@ -1,0 +1,252 @@
+D:\SPECT\scripts\dashboard-market-maker\venv\Lib\site-packages\websockets\uri.py:28:        password: Available when the URI contains `User Information`_.
+D:\SPECT\scripts\dashboard-market-maker\venv\Lib\site-packages\websockets\uri.py:40:    password: str | None = None
+D:\SPECT\scripts\dashboard-market-maker\venv\Lib\site-packages\websockets\uri.py:56:        assert self.password is not None
+D:\SPECT\scripts\dashboard-market-maker\venv\Lib\site-packages\websockets\uri.py:57:        return (self.username, self.password)
+D:\SPECT\scripts\dashboard-market-maker\venv\Lib\site-packages\websockets\uri.py:88:    password = parsed.password
+D:\SPECT\scripts\dashboard-market-maker\venv\Lib\site-packages\websockets\uri.py:90:    # password. This doesn't make sense for HTTP Basic Auth credentials.
+D:\SPECT\scripts\dashboard-market-maker\venv\Lib\site-packages\websockets\uri.py:91:    if username is not None and password is None:
+D:\SPECT\scripts\dashboard-market-maker\venv\Lib\site-packages\websockets\uri.py:92:        raise InvalidURI(uri, "username provided without password")
+D:\SPECT\scripts\dashboard-market-maker\venv\Lib\site-packages\websockets\uri.py:103:            assert password is not None
+D:\SPECT\scripts\dashboard-market-maker\venv\Lib\site-packages\websockets\uri.py:105:            password = urllib.parse.quote(password, safe=DELIMS)
+D:\SPECT\scripts\dashboard-market-maker\venv\Lib\site-packages\websockets\uri.py:107:    return WebSocketURI(secure, host, port, path, query, username, password)
+D:\SPECT\scripts\5dtenasdaq\venv\Lib\site-packages\websockets\uri.py:28:        password: Available when the URI contains `User Information`_.
+D:\SPECT\scripts\5dtenasdaq\venv\Lib\site-packages\websockets\uri.py:40:    password: str | None = None
+D:\SPECT\scripts\5dtenasdaq\venv\Lib\site-packages\websockets\uri.py:56:        assert self.password is not None
+D:\SPECT\scripts\5dtenasdaq\venv\Lib\site-packages\websockets\uri.py:57:        return (self.username, self.password)
+D:\SPECT\scripts\5dtenasdaq\venv\Lib\site-packages\websockets\uri.py:88:    password = parsed.password
+D:\SPECT\scripts\5dtenasdaq\venv\Lib\site-packages\websockets\uri.py:90:    # password. This doesn't make sense for HTTP Basic Auth credentials.
+D:\SPECT\scripts\5dtenasdaq\venv\Lib\site-packages\websockets\uri.py:91:    if username is not None and password is None:
+D:\SPECT\scripts\5dtenasdaq\venv\Lib\site-packages\websockets\uri.py:92:        raise InvalidURI(uri, "username provided without password")
+D:\SPECT\scripts\5dtenasdaq\venv\Lib\site-packages\websockets\uri.py:103:            assert password is not None
+D:\SPECT\scripts\5dtenasdaq\venv\Lib\site-packages\websockets\uri.py:105:            password = urllib.parse.quote(password, safe=DELIMS)
+D:\SPECT\scripts\5dtenasdaq\venv\Lib\site-packages\websockets\uri.py:107:    return WebSocketURI(secure, host, port, path, query, username, password)
+D:\SPECT\scripts\5dtesp500\venv\Lib\site-packages\websockets\uri.py:28:        password: Available when the URI contains `User Information`_.
+D:\SPECT\scripts\5dtesp500\venv\Lib\site-packages\websockets\uri.py:40:    password: str | None = None
+D:\SPECT\scripts\5dtesp500\venv\Lib\site-packages\websockets\uri.py:56:        assert self.password is not None
+D:\SPECT\scripts\5dtesp500\venv\Lib\site-packages\websockets\uri.py:57:        return (self.username, self.password)
+D:\SPECT\scripts\5dtesp500\venv\Lib\site-packages\websockets\uri.py:88:    password = parsed.password
+D:\SPECT\scripts\5dtesp500\venv\Lib\site-packages\websockets\uri.py:90:    # password. This doesn't make sense for HTTP Basic Auth credentials.
+D:\SPECT\scripts\5dtesp500\venv\Lib\site-packages\websockets\uri.py:91:    if username is not None and password is None:
+D:\SPECT\scripts\5dtesp500\venv\Lib\site-packages\websockets\uri.py:92:        raise InvalidURI(uri, "username provided without password")
+D:\SPECT\scripts\5dtesp500\venv\Lib\site-packages\websockets\uri.py:103:            assert password is not None
+D:\SPECT\scripts\5dtesp500\venv\Lib\site-packages\websockets\uri.py:105:            password = urllib.parse.quote(password, safe=DELIMS)
+D:\SPECT\scripts\5dtesp500\venv\Lib\site-packages\websockets\uri.py:107:    return WebSocketURI(secure, host, port, path, query, username, password)
+D:\SPECT\scripts\dashboard-market-maker\venv\Lib\site-packages\websockets\sync\server.py:652:        username, password = credentials
+D:\SPECT\scripts\dashboard-market-maker\venv\Lib\site-packages\websockets\sync\server.py:656:        return isinstance(username, str) and isinstance(password, str)
+D:\SPECT\scripts\dashboard-market-maker\venv\Lib\site-packages\websockets\sync\server.py:689:            ``(username, password)`` pair or a list of such pairs.
+D:\SPECT\scripts\dashboard-market-maker\venv\Lib\site-packages\websockets\sync\server.py:691:            It receives ``username`` and ``password`` arguments and returns
+D:\SPECT\scripts\dashboard-market-maker\venv\Lib\site-packages\websockets\sync\server.py:714:        def check_credentials(username: str, password: str) -> bool:
+D:\SPECT\scripts\dashboard-market-maker\venv\Lib\site-packages\websockets\sync\server.py:716:                expected_password = credentials_dict[username]
+D:\SPECT\scripts\dashboard-market-maker\venv\Lib\site-packages\websockets\sync\server.py:719:            return hmac.compare_digest(expected_password, password)
+D:\SPECT\scripts\dashboard-market-maker\venv\Lib\site-packages\websockets\sync\server.py:745:            username, password = parse_authorization_basic(authorization)
+D:\SPECT\scripts\dashboard-market-maker\venv\Lib\site-packages\websockets\sync\server.py:754:        if not check_credentials(username, password):
+D:\SPECT\scripts\dashboard-market-maker\venv\Lib\site-packages\websockets\sync\client.py:466:            proxy.password,
+D:\SPECT\scripts\dashboard-market-maker\venv\Lib\site-packages\websockets\proxy.py:28:        password: Available when the proxy address contains `User Information`_.
+D:\SPECT\scripts\dashboard-market-maker\venv\Lib\site-packages\websockets\proxy.py:38:    password: str | None = None
+D:\SPECT\scripts\dashboard-market-maker\venv\Lib\site-packages\websockets\proxy.py:44:        assert self.password is not None
+D:\SPECT\scripts\dashboard-market-maker\venv\Lib\site-packages\websockets\proxy.py:45:        return (self.username, self.password)
+D:\SPECT\scripts\dashboard-market-maker\venv\Lib\site-packages\websockets\proxy.py:78:    password = parsed.password
+D:\SPECT\scripts\dashboard-market-maker\venv\Lib\site-packages\websockets\proxy.py:80:    # password. This doesn't make sense for HTTP Basic Auth credentials.
+D:\SPECT\scripts\dashboard-market-maker\venv\Lib\site-packages\websockets\proxy.py:81:    if username is not None and password is None:
+D:\SPECT\scripts\dashboard-market-maker\venv\Lib\site-packages\websockets\proxy.py:82:        raise InvalidProxy(proxy, "username provided without password")
+D:\SPECT\scripts\dashboard-market-maker\venv\Lib\site-packages\websockets\proxy.py:91:            assert password is not None
+D:\SPECT\scripts\dashboard-market-maker\venv\Lib\site-packages\websockets\proxy.py:93:            password = urllib.parse.quote(password, safe=DELIMS)
+D:\SPECT\scripts\dashboard-market-maker\venv\Lib\site-packages\websockets\proxy.py:95:    return Proxy(scheme, host, port, username, password)
+D:\SPECT\scripts\dashboard-market-maker\venv\Lib\site-packages\websockets\proxy.py:145:        assert proxy.password is not None  # enforced by parse_proxy()
+D:\SPECT\scripts\dashboard-market-maker\venv\Lib\site-packages\websockets\proxy.py:147:            proxy.username, proxy.password
+D:\SPECT\scripts\5dtesp500\venv\Lib\site-packages\websockets\sync\server.py:652:        username, password = credentials
+D:\SPECT\scripts\5dtesp500\venv\Lib\site-packages\websockets\sync\server.py:656:        return isinstance(username, str) and isinstance(password, str)
+D:\SPECT\scripts\5dtesp500\venv\Lib\site-packages\websockets\sync\server.py:689:            ``(username, password)`` pair or a list of such pairs.
+D:\SPECT\scripts\5dtesp500\venv\Lib\site-packages\websockets\sync\server.py:691:            It receives ``username`` and ``password`` arguments and returns
+D:\SPECT\scripts\5dtesp500\venv\Lib\site-packages\websockets\sync\server.py:714:        def check_credentials(username: str, password: str) -> bool:
+D:\SPECT\scripts\5dtesp500\venv\Lib\site-packages\websockets\sync\server.py:716:                expected_password = credentials_dict[username]
+D:\SPECT\scripts\5dtesp500\venv\Lib\site-packages\websockets\sync\server.py:719:            return hmac.compare_digest(expected_password, password)
+D:\SPECT\scripts\5dtesp500\venv\Lib\site-packages\websockets\sync\server.py:745:            username, password = parse_authorization_basic(authorization)
+D:\SPECT\scripts\5dtesp500\venv\Lib\site-packages\websockets\sync\server.py:754:        if not check_credentials(username, password):
+D:\SPECT\scripts\5dtesp500\venv\Lib\site-packages\websockets\sync\client.py:466:            proxy.password,
+D:\SPECT\scripts\5dtesp500\venv\Lib\site-packages\websockets\proxy.py:28:        password: Available when the proxy address contains `User Information`_.
+D:\SPECT\scripts\5dtesp500\venv\Lib\site-packages\websockets\proxy.py:38:    password: str | None = None
+D:\SPECT\scripts\5dtesp500\venv\Lib\site-packages\websockets\proxy.py:44:        assert self.password is not None
+D:\SPECT\scripts\5dtesp500\venv\Lib\site-packages\websockets\proxy.py:45:        return (self.username, self.password)
+D:\SPECT\scripts\5dtesp500\venv\Lib\site-packages\websockets\proxy.py:78:    password = parsed.password
+D:\SPECT\scripts\5dtesp500\venv\Lib\site-packages\websockets\proxy.py:80:    # password. This doesn't make sense for HTTP Basic Auth credentials.
+D:\SPECT\scripts\5dtesp500\venv\Lib\site-packages\websockets\proxy.py:81:    if username is not None and password is None:
+D:\SPECT\scripts\5dtesp500\venv\Lib\site-packages\websockets\proxy.py:82:        raise InvalidProxy(proxy, "username provided without password")
+D:\SPECT\scripts\5dtesp500\venv\Lib\site-packages\websockets\proxy.py:91:            assert password is not None
+D:\SPECT\scripts\5dtesp500\venv\Lib\site-packages\websockets\proxy.py:93:            password = urllib.parse.quote(password, safe=DELIMS)
+D:\SPECT\scripts\5dtesp500\venv\Lib\site-packages\websockets\proxy.py:95:    return Proxy(scheme, host, port, username, password)
+D:\SPECT\scripts\5dtesp500\venv\Lib\site-packages\websockets\proxy.py:145:        assert proxy.password is not None  # enforced by parse_proxy()
+D:\SPECT\scripts\5dtesp500\venv\Lib\site-packages\websockets\proxy.py:147:            proxy.username, proxy.password
+D:\SPECT\scripts\5dtenasdaq\venv\Lib\site-packages\websockets\sync\server.py:652:        username, password = credentials
+D:\SPECT\scripts\5dtenasdaq\venv\Lib\site-packages\websockets\sync\server.py:656:        return isinstance(username, str) and isinstance(password, str)
+D:\SPECT\scripts\5dtenasdaq\venv\Lib\site-packages\websockets\sync\server.py:689:            ``(username, password)`` pair or a list of such pairs.
+D:\SPECT\scripts\5dtenasdaq\venv\Lib\site-packages\websockets\sync\server.py:691:            It receives ``username`` and ``password`` arguments and returns
+D:\SPECT\scripts\5dtenasdaq\venv\Lib\site-packages\websockets\sync\server.py:714:        def check_credentials(username: str, password: str) -> bool:
+D:\SPECT\scripts\5dtenasdaq\venv\Lib\site-packages\websockets\sync\server.py:716:                expected_password = credentials_dict[username]
+D:\SPECT\scripts\5dtenasdaq\venv\Lib\site-packages\websockets\sync\server.py:719:            return hmac.compare_digest(expected_password, password)
+D:\SPECT\scripts\5dtenasdaq\venv\Lib\site-packages\websockets\sync\server.py:745:            username, password = parse_authorization_basic(authorization)
+D:\SPECT\scripts\5dtenasdaq\venv\Lib\site-packages\websockets\sync\server.py:754:        if not check_credentials(username, password):
+D:\SPECT\scripts\5dtenasdaq\venv\Lib\site-packages\websockets\sync\client.py:466:            proxy.password,
+D:\SPECT\scripts\5dtenasdaq\venv\Lib\site-packages\websockets\proxy.py:28:        password: Available when the proxy address contains `User Information`_.
+D:\SPECT\scripts\5dtenasdaq\venv\Lib\site-packages\websockets\proxy.py:38:    password: str | None = None
+D:\SPECT\scripts\5dtenasdaq\venv\Lib\site-packages\websockets\proxy.py:44:        assert self.password is not None
+D:\SPECT\scripts\5dtenasdaq\venv\Lib\site-packages\websockets\proxy.py:45:        return (self.username, self.password)
+D:\SPECT\scripts\5dtenasdaq\venv\Lib\site-packages\websockets\proxy.py:78:    password = parsed.password
+D:\SPECT\scripts\5dtenasdaq\venv\Lib\site-packages\websockets\proxy.py:80:    # password. This doesn't make sense for HTTP Basic Auth credentials.
+D:\SPECT\scripts\5dtenasdaq\venv\Lib\site-packages\websockets\proxy.py:81:    if username is not None and password is None:
+D:\SPECT\scripts\5dtenasdaq\venv\Lib\site-packages\websockets\proxy.py:82:        raise InvalidProxy(proxy, "username provided without password")
+D:\SPECT\scripts\5dtenasdaq\venv\Lib\site-packages\websockets\proxy.py:91:            assert password is not None
+D:\SPECT\scripts\5dtenasdaq\venv\Lib\site-packages\websockets\proxy.py:93:            password = urllib.parse.quote(password, safe=DELIMS)
+D:\SPECT\scripts\5dtenasdaq\venv\Lib\site-packages\websockets\proxy.py:95:    return Proxy(scheme, host, port, username, password)
+D:\SPECT\scripts\5dtenasdaq\venv\Lib\site-packages\websockets\proxy.py:145:        assert proxy.password is not None  # enforced by parse_proxy()
+D:\SPECT\scripts\5dtenasdaq\venv\Lib\site-packages\websockets\proxy.py:147:            proxy.username, proxy.password
+D:\SPECT\scripts\dashboard-market-maker\venv\Lib\site-packages\websockets\legacy\auth.py:22:        username, password = value
+D:\SPECT\scripts\dashboard-market-maker\venv\Lib\site-packages\websockets\legacy\auth.py:26:        return isinstance(username, str) and isinstance(password, str)
+D:\SPECT\scripts\dashboard-market-maker\venv\Lib\site-packages\websockets\legacy\auth.py:58:    async def check_credentials(self, username: str, password: str) -> bool:
+D:\SPECT\scripts\dashboard-market-maker\venv\Lib\site-packages\websockets\legacy\auth.py:67:            password: HTTP Basic Auth password.
+D:\SPECT\scripts\dashboard-market-maker\venv\Lib\site-packages\websockets\legacy\auth.py:75:            return await self._check_credentials(username, password)
+D:\SPECT\scripts\dashboard-market-maker\venv\Lib\site-packages\websockets\legacy\auth.py:98:            username, password = parse_authorization_basic(authorization)
+D:\SPECT\scripts\dashboard-market-maker\venv\Lib\site-packages\websockets\legacy\auth.py:106:        if not await self.check_credentials(username, password):
+D:\SPECT\scripts\dashboard-market-maker\venv\Lib\site-packages\websockets\legacy\auth.py:143:            ``(username, password)`` pair or a list of such pairs.
+D:\SPECT\scripts\dashboard-market-maker\venv\Lib\site-packages\websockets\legacy\auth.py:145:            It receives ``username`` and ``password`` arguments
+D:\SPECT\scripts\dashboard-market-maker\venv\Lib\site-packages\websockets\legacy\auth.py:171:        async def check_credentials(username: str, password: str) -> bool:
+D:\SPECT\scripts\dashboard-market-maker\venv\Lib\site-packages\websockets\legacy\auth.py:173:                expected_password = credentials_dict[username]
+D:\SPECT\scripts\dashboard-market-maker\venv\Lib\site-packages\websockets\legacy\auth.py:176:            return hmac.compare_digest(expected_password, password)
+D:\SPECT\scripts\dashboard-market-maker\venv\Lib\site-packages\websockets\headers.py:531:    Return a ``(username, password)`` tuple.
+D:\SPECT\scripts\dashboard-market-maker\venv\Lib\site-packages\websockets\headers.py:565:        username, password = user_pass.split(":", 1)
+D:\SPECT\scripts\dashboard-market-maker\venv\Lib\site-packages\websockets\headers.py:569:            "expected username:password credentials",
+D:\SPECT\scripts\dashboard-market-maker\venv\Lib\site-packages\websockets\headers.py:572:    return username, password
+D:\SPECT\scripts\dashboard-market-maker\venv\Lib\site-packages\websockets\headers.py:575:def build_authorization_basic(username: str, password: str) -> str:
+D:\SPECT\scripts\dashboard-market-maker\venv\Lib\site-packages\websockets\headers.py:584:    user_pass = f"{username}:{password}"
+D:\SPECT\scripts\5dtenasdaq\venv\Lib\site-packages\websockets\legacy\auth.py:22:        username, password = value
+D:\SPECT\scripts\5dtenasdaq\venv\Lib\site-packages\websockets\legacy\auth.py:26:        return isinstance(username, str) and isinstance(password, str)
+D:\SPECT\scripts\5dtenasdaq\venv\Lib\site-packages\websockets\legacy\auth.py:58:    async def check_credentials(self, username: str, password: str) -> bool:
+D:\SPECT\scripts\5dtenasdaq\venv\Lib\site-packages\websockets\legacy\auth.py:67:            password: HTTP Basic Auth password.
+D:\SPECT\scripts\5dtenasdaq\venv\Lib\site-packages\websockets\legacy\auth.py:75:            return await self._check_credentials(username, password)
+D:\SPECT\scripts\5dtenasdaq\venv\Lib\site-packages\websockets\legacy\auth.py:98:            username, password = parse_authorization_basic(authorization)
+D:\SPECT\scripts\5dtenasdaq\venv\Lib\site-packages\websockets\legacy\auth.py:106:        if not await self.check_credentials(username, password):
+D:\SPECT\scripts\5dtenasdaq\venv\Lib\site-packages\websockets\legacy\auth.py:143:            ``(username, password)`` pair or a list of such pairs.
+D:\SPECT\scripts\5dtenasdaq\venv\Lib\site-packages\websockets\legacy\auth.py:145:            It receives ``username`` and ``password`` arguments
+D:\SPECT\scripts\5dtenasdaq\venv\Lib\site-packages\websockets\legacy\auth.py:171:        async def check_credentials(username: str, password: str) -> bool:
+D:\SPECT\scripts\5dtenasdaq\venv\Lib\site-packages\websockets\legacy\auth.py:173:                expected_password = credentials_dict[username]
+D:\SPECT\scripts\5dtenasdaq\venv\Lib\site-packages\websockets\legacy\auth.py:176:            return hmac.compare_digest(expected_password, password)
+D:\SPECT\scripts\5dtenasdaq\venv\Lib\site-packages\websockets\headers.py:531:    Return a ``(username, password)`` tuple.
+D:\SPECT\scripts\5dtenasdaq\venv\Lib\site-packages\websockets\headers.py:565:        username, password = user_pass.split(":", 1)
+D:\SPECT\scripts\5dtenasdaq\venv\Lib\site-packages\websockets\headers.py:569:            "expected username:password credentials",
+D:\SPECT\scripts\5dtenasdaq\venv\Lib\site-packages\websockets\headers.py:572:    return username, password
+D:\SPECT\scripts\5dtenasdaq\venv\Lib\site-packages\websockets\headers.py:575:def build_authorization_basic(username: str, password: str) -> str:
+D:\SPECT\scripts\5dtenasdaq\venv\Lib\site-packages\websockets\headers.py:584:    user_pass = f"{username}:{password}"
+D:\SPECT\scripts\5dtesp500\venv\Lib\site-packages\websockets\legacy\auth.py:22:        username, password = value
+D:\SPECT\scripts\5dtesp500\venv\Lib\site-packages\websockets\legacy\auth.py:26:        return isinstance(username, str) and isinstance(password, str)
+D:\SPECT\scripts\5dtesp500\venv\Lib\site-packages\websockets\legacy\auth.py:58:    async def check_credentials(self, username: str, password: str) -> bool:
+D:\SPECT\scripts\5dtesp500\venv\Lib\site-packages\websockets\legacy\auth.py:67:            password: HTTP Basic Auth password.
+D:\SPECT\scripts\5dtesp500\venv\Lib\site-packages\websockets\legacy\auth.py:75:            return await self._check_credentials(username, password)
+D:\SPECT\scripts\5dtesp500\venv\Lib\site-packages\websockets\legacy\auth.py:98:            username, password = parse_authorization_basic(authorization)
+D:\SPECT\scripts\5dtesp500\venv\Lib\site-packages\websockets\legacy\auth.py:106:        if not await self.check_credentials(username, password):
+D:\SPECT\scripts\5dtesp500\venv\Lib\site-packages\websockets\legacy\auth.py:143:            ``(username, password)`` pair or a list of such pairs.
+D:\SPECT\scripts\5dtesp500\venv\Lib\site-packages\websockets\legacy\auth.py:145:            It receives ``username`` and ``password`` arguments
+D:\SPECT\scripts\5dtesp500\venv\Lib\site-packages\websockets\legacy\auth.py:171:        async def check_credentials(username: str, password: str) -> bool:
+D:\SPECT\scripts\5dtesp500\venv\Lib\site-packages\websockets\legacy\auth.py:173:                expected_password = credentials_dict[username]
+D:\SPECT\scripts\5dtesp500\venv\Lib\site-packages\websockets\legacy\auth.py:176:            return hmac.compare_digest(expected_password, password)
+D:\SPECT\scripts\5dtesp500\venv\Lib\site-packages\websockets\headers.py:531:    Return a ``(username, password)`` tuple.
+D:\SPECT\scripts\5dtesp500\venv\Lib\site-packages\websockets\headers.py:565:        username, password = user_pass.split(":", 1)
+D:\SPECT\scripts\5dtesp500\venv\Lib\site-packages\websockets\headers.py:569:            "expected username:password credentials",
+D:\SPECT\scripts\5dtesp500\venv\Lib\site-packages\websockets\headers.py:572:    return username, password
+D:\SPECT\scripts\5dtesp500\venv\Lib\site-packages\websockets\headers.py:575:def build_authorization_basic(username: str, password: str) -> str:
+D:\SPECT\scripts\5dtesp500\venv\Lib\site-packages\websockets\headers.py:584:    user_pass = f"{username}:{password}"
+D:\SPECT\scripts\5dtesp500\venv\Lib\site-packages\websockets\asyncio\server.py:880:        username, password = credentials
+D:\SPECT\scripts\5dtesp500\venv\Lib\site-packages\websockets\asyncio\server.py:884:        return isinstance(username, str) and isinstance(password, str)
+D:\SPECT\scripts\5dtesp500\venv\Lib\site-packages\websockets\asyncio\server.py:917:            ``(username, password)`` pair or a list of such pairs.
+D:\SPECT\scripts\5dtesp500\venv\Lib\site-packages\websockets\asyncio\server.py:919:            It receives ``username`` and ``password`` arguments and returns
+D:\SPECT\scripts\5dtesp500\venv\Lib\site-packages\websockets\asyncio\server.py:942:        def check_credentials(username: str, password: str) -> bool:
+D:\SPECT\scripts\5dtesp500\venv\Lib\site-packages\websockets\asyncio\server.py:944:                expected_password = credentials_dict[username]
+D:\SPECT\scripts\5dtesp500\venv\Lib\site-packages\websockets\asyncio\server.py:947:            return hmac.compare_digest(expected_password, password)
+D:\SPECT\scripts\5dtesp500\venv\Lib\site-packages\websockets\asyncio\server.py:973:            username, password = parse_authorization_basic(authorization)
+D:\SPECT\scripts\5dtesp500\venv\Lib\site-packages\websockets\asyncio\server.py:982:        valid_credentials = check_credentials(username, password)
+D:\SPECT\scripts\5dtesp500\venv\Lib\site-packages\websockets\asyncio\client.py:711:            proxy.password,
+D:\SPECT\scripts\dashboard-market-maker\venv\Lib\site-packages\websockets\asyncio\server.py:880:        username, password = credentials
+D:\SPECT\scripts\dashboard-market-maker\venv\Lib\site-packages\websockets\asyncio\server.py:884:        return isinstance(username, str) and isinstance(password, str)
+D:\SPECT\scripts\dashboard-market-maker\venv\Lib\site-packages\websockets\asyncio\server.py:917:            ``(username, password)`` pair or a list of such pairs.
+D:\SPECT\scripts\dashboard-market-maker\venv\Lib\site-packages\websockets\asyncio\server.py:919:            It receives ``username`` and ``password`` arguments and returns
+D:\SPECT\scripts\dashboard-market-maker\venv\Lib\site-packages\websockets\asyncio\server.py:942:        def check_credentials(username: str, password: str) -> bool:
+D:\SPECT\scripts\dashboard-market-maker\venv\Lib\site-packages\websockets\asyncio\server.py:944:                expected_password = credentials_dict[username]
+D:\SPECT\scripts\dashboard-market-maker\venv\Lib\site-packages\websockets\asyncio\server.py:947:            return hmac.compare_digest(expected_password, password)
+D:\SPECT\scripts\dashboard-market-maker\venv\Lib\site-packages\websockets\asyncio\server.py:973:            username, password = parse_authorization_basic(authorization)
+D:\SPECT\scripts\dashboard-market-maker\venv\Lib\site-packages\websockets\asyncio\server.py:982:        valid_credentials = check_credentials(username, password)
+D:\SPECT\scripts\dashboard-market-maker\venv\Lib\site-packages\websockets\asyncio\client.py:711:            proxy.password,
+D:\SPECT\scripts\5dtenasdaq\venv\Lib\site-packages\websockets\asyncio\server.py:880:        username, password = credentials
+D:\SPECT\scripts\5dtenasdaq\venv\Lib\site-packages\websockets\asyncio\server.py:884:        return isinstance(username, str) and isinstance(password, str)
+D:\SPECT\scripts\5dtenasdaq\venv\Lib\site-packages\websockets\asyncio\server.py:917:            ``(username, password)`` pair or a list of such pairs.
+D:\SPECT\scripts\5dtenasdaq\venv\Lib\site-packages\websockets\asyncio\server.py:919:            It receives ``username`` and ``password`` arguments and returns
+D:\SPECT\scripts\5dtenasdaq\venv\Lib\site-packages\websockets\asyncio\server.py:942:        def check_credentials(username: str, password: str) -> bool:
+D:\SPECT\scripts\5dtenasdaq\venv\Lib\site-packages\websockets\asyncio\server.py:944:                expected_password = credentials_dict[username]
+D:\SPECT\scripts\5dtenasdaq\venv\Lib\site-packages\websockets\asyncio\server.py:947:            return hmac.compare_digest(expected_password, password)
+D:\SPECT\scripts\5dtenasdaq\venv\Lib\site-packages\websockets\asyncio\server.py:973:            username, password = parse_authorization_basic(authorization)
+D:\SPECT\scripts\5dtenasdaq\venv\Lib\site-packages\websockets\asyncio\server.py:982:        valid_credentials = check_credentials(username, password)
+D:\SPECT\scripts\5dtenasdaq\venv\Lib\site-packages\websockets\asyncio\client.py:711:            proxy.password,
+D:\SPECT\scripts\5dtenasdaq\venv\Lib\site-packages\git\__init__.py:83:    "remove_password_if_present",
+D:\SPECT\scripts\5dtenasdaq\venv\Lib\site-packages\git\__init__.py:181:        remove_password_if_present,
+D:\SPECT\scripts\5dtenasdaq\venv\Lib\site-packages\git\util.py:537:def remove_password_if_present(cmdline: Sequence[str]) -> List[str]:
+D:\SPECT\scripts\5dtenasdaq\venv\Lib\site-packages\git\util.py:539:    username and/or password, replace them by stars (in-place).
+D:\SPECT\scripts\5dtenasdaq\venv\Lib\site-packages\git\util.py:551:            # Remove password from the URL if present.
+D:\SPECT\scripts\5dtenasdaq\venv\Lib\site-packages\git\util.py:552:            if url.password is None and url.username is None:
+D:\SPECT\scripts\5dtenasdaq\venv\Lib\site-packages\git\util.py:555:            if url.password is not None:
+D:\SPECT\scripts\5dtenasdaq\venv\Lib\site-packages\git\util.py:556:                url = url._replace(netloc=url.netloc.replace(url.password, "*****"))
+D:\SPECT\scripts\5dtenasdaq\venv\Lib\site-packages\git\repo\base.py:43:    remove_password_if_present,
+D:\SPECT\scripts\5dtenasdaq\venv\Lib\site-packages\git\repo\base.py:1436:            cmdline = remove_password_if_present(cmdline)
+D:\SPECT\scripts\5dtenasdaq\venv\Lib\site-packages\uvicorn\workers.py:59:                "ssl_keyfile_password": self.cfg.ssl_options.get("password"),
+D:\SPECT\scripts\dashboard-market-maker\venv\Lib\site-packages\uvicorn\workers.py:59:                "ssl_keyfile_password": self.cfg.ssl_options.get("password"),
+D:\SPECT\scripts\5dtesp500\venv\Lib\site-packages\uvicorn\workers.py:59:                "ssl_keyfile_password": self.cfg.ssl_options.get("password"),
+D:\SPECT\scripts\5dtenasdaq\venv\Lib\site-packages\uvicorn\main.py:313:    "--ssl-keyfile-password",
+D:\SPECT\scripts\5dtenasdaq\venv\Lib\site-packages\uvicorn\main.py:316:    help="SSL keyfile password",
+D:\SPECT\scripts\5dtenasdaq\venv\Lib\site-packages\uvicorn\main.py:429:    ssl_keyfile_password: str,
+D:\SPECT\scripts\5dtenasdaq\venv\Lib\site-packages\uvicorn\main.py:481:        ssl_keyfile_password=ssl_keyfile_password,
+D:\SPECT\scripts\5dtenasdaq\venv\Lib\site-packages\uvicorn\main.py:536:    ssl_keyfile_password: str | None = None,
+D:\SPECT\scripts\5dtenasdaq\venv\Lib\site-packages\uvicorn\main.py:592:        ssl_keyfile_password=ssl_keyfile_password,
+D:\SPECT\scripts\dashboard-market-maker\venv\Lib\site-packages\uvicorn\main.py:313:    "--ssl-keyfile-password",
+D:\SPECT\scripts\dashboard-market-maker\venv\Lib\site-packages\uvicorn\main.py:316:    help="SSL keyfile password",
+D:\SPECT\scripts\dashboard-market-maker\venv\Lib\site-packages\uvicorn\main.py:429:    ssl_keyfile_password: str,
+D:\SPECT\scripts\dashboard-market-maker\venv\Lib\site-packages\uvicorn\main.py:481:        ssl_keyfile_password=ssl_keyfile_password,
+D:\SPECT\scripts\dashboard-market-maker\venv\Lib\site-packages\uvicorn\main.py:536:    ssl_keyfile_password: str | None = None,
+D:\SPECT\scripts\dashboard-market-maker\venv\Lib\site-packages\uvicorn\main.py:592:        ssl_keyfile_password=ssl_keyfile_password,
+D:\SPECT\scripts\5dtesp500\venv\Lib\site-packages\uvicorn\main.py:313:    "--ssl-keyfile-password",
+D:\SPECT\scripts\5dtesp500\venv\Lib\site-packages\uvicorn\main.py:316:    help="SSL keyfile password",
+D:\SPECT\scripts\5dtesp500\venv\Lib\site-packages\uvicorn\main.py:429:    ssl_keyfile_password: str,
+D:\SPECT\scripts\5dtesp500\venv\Lib\site-packages\uvicorn\main.py:481:        ssl_keyfile_password=ssl_keyfile_password,
+D:\SPECT\scripts\5dtesp500\venv\Lib\site-packages\uvicorn\main.py:536:    ssl_keyfile_password: str | None = None,
+D:\SPECT\scripts\5dtesp500\venv\Lib\site-packages\uvicorn\main.py:592:        ssl_keyfile_password=ssl_keyfile_password,
+D:\SPECT\scripts\5dtenasdaq\venv\Lib\site-packages\git\exc.py:47:from git.util import remove_password_if_present
+D:\SPECT\scripts\5dtenasdaq\venv\Lib\site-packages\git\exc.py:110:        self.command = remove_password_if_present(command)
+D:\SPECT\scripts\5dtenasdaq\venv\Lib\site-packages\git\cmd.py:37:    remove_password_if_present,
+D:\SPECT\scripts\5dtenasdaq\venv\Lib\site-packages\git\cmd.py:167:            _logger.error(f"Pumping {name!r} of cmd({remove_password_if_present(cmdline)}) failed due to: {ex!r}")
+D:\SPECT\scripts\5dtenasdaq\venv\Lib\site-packages\git\cmd.py:170:                raise CommandError([f"<{name}-pump>"] + remove_password_if_present(cmdline), ex) from ex
+D:\SPECT\scripts\5dtenasdaq\venv\Lib\site-packages\git\cmd.py:423:            raise GitCommandError(remove_password_if_present(self.args), status, errstr)
+D:\SPECT\scripts\5dtenasdaq\venv\Lib\site-packages\git\cmd.py:1241:        # Remove password for the command if present.
+D:\SPECT\scripts\5dtenasdaq\venv\Lib\site-packages\git\cmd.py:1242:        redacted_command = remove_password_if_present(command)
+D:\SPECT\scripts\5dtenasdaq\venv\Lib\site-packages\uvicorn\config.py:108:    password: str | None,
+D:\SPECT\scripts\5dtenasdaq\venv\Lib\site-packages\uvicorn\config.py:115:    get_password = (lambda: password) if password else None
+D:\SPECT\scripts\5dtenasdaq\venv\Lib\site-packages\uvicorn\config.py:116:    ctx.load_cert_chain(certfile, keyfile, get_password)
+D:\SPECT\scripts\5dtenasdaq\venv\Lib\site-packages\uvicorn\config.py:223:        ssl_keyfile_password: str | None = None,
+D:\SPECT\scripts\5dtenasdaq\venv\Lib\site-packages\uvicorn\config.py:271:        self.ssl_keyfile_password = ssl_keyfile_password
+D:\SPECT\scripts\5dtenasdaq\venv\Lib\site-packages\uvicorn\config.py:435:                    password=self.ssl_keyfile_password,
+D:\SPECT\scripts\5dtenasdaq\venv\Lib\site-packages\uvicorn\config.py:451:                password=self.ssl_keyfile_password,
+D:\SPECT\scripts\dashboard-market-maker\venv\Lib\site-packages\uvicorn\config.py:108:    password: str | None,
+D:\SPECT\scripts\dashboard-market-maker\venv\Lib\site-packages\uvicorn\config.py:115:    get_password = (lambda: password) if password else None
+D:\SPECT\scripts\dashboard-market-maker\venv\Lib\site-packages\uvicorn\config.py:116:    ctx.load_cert_chain(certfile, keyfile, get_password)
+D:\SPECT\scripts\dashboard-market-maker\venv\Lib\site-packages\uvicorn\config.py:223:        ssl_keyfile_password: str | None = None,
+D:\SPECT\scripts\dashboard-market-maker\venv\Lib\site-packages\uvicorn\config.py:271:        self.ssl_keyfile_password = ssl_keyfile_password
+D:\SPECT\scripts\dashboard-market-maker\venv\Lib\site-packages\uvicorn\config.py:435:                    password=self.ssl_keyfile_password,
+D:\SPECT\scripts\dashboard-market-maker\venv\Lib\site-packages\uvicorn\config.py:451:                password=self.ssl_keyfile_password,
+D:\SPECT\scripts\5dtesp500\venv\Lib\site-packages\uvicorn\config.py:108:    password: str | None,
+D:\SPECT\scripts\5dtesp500\venv\Lib\site-packages\uvicorn\config.py:115:    get_password = (lambda: password) if password else None
+D:\SPECT\scripts\5dtesp500\venv\Lib\site-packages\uvicorn\config.py:116:    ctx.load_cert_chain(certfile, keyfile, get_password)
+D:\SPECT\scripts\5dtesp500\venv\Lib\site-packages\uvicorn\config.py:223:        ssl_keyfile_password: str | None = None,
+D:\SPECT\scripts\5dtesp500\venv\Lib\site-packages\uvicorn\config.py:271:        self.ssl_keyfile_password = ssl_keyfile_password
+D:\SPECT\scripts\5dtesp500\venv\Lib\site-packages\uvicorn\config.py:435:                    password=self.ssl_keyfile_password,
+D:\SPECT\scripts\5dtesp500\venv\Lib\site-packages\uvicorn\config.py:451:                password=self.ssl_keyfile_password,
+D:\SPECT\scripts\5dtenasdaq\venv\Lib\site-packages\urllib3\_base_connection.py:140:        key_password: str | None
+D:\SPECT\scripts\5dtenasdaq\venv\Lib\site-packages\urllib3\_base_connection.py:166:            key_password: str | None = None,
+D:\SPECT\scripts\dashboard-market-maker\venv\Lib\site-packages\urllib3\_base_connection.py:140:        key_password: str | None
+D:\SPECT\scripts\dashboard-market-maker\venv\Lib\site-packages\urllib3\_base_connection.py:166:            key_password: str | None = None,
+
+[Showing results with pagination = limit: 250]

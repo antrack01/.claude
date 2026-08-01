@@ -1,0 +1,16 @@
+using System;
+
+namespace NinjaTrader.NinjaScript.Indicators
+{
+    public class OptionsSentimentRecordLocal
+    {
+        public long Timestamp;
+        public string DateTime, Date;
+        public DateTime SessionDate;
+        public double Spot;
+        public double AggDex, OneAggDex, AggCallDex, OneAggCallDex, AggPutDex, OneAggPutDex;
+        public double NetDex, OneNetDex, NetCallDex, OneNetCallDex, NetPutDex, OneNetPutDex;
+        public double Zgr, Ogr, Zcvr, Ocvr;
+        public double GexOFlow, OneGexOFlow, CrvOFlow, OneCrvOFlow;
+    }
+}

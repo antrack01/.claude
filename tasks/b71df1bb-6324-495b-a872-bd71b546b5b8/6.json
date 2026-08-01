@@ -1,0 +1,9 @@
+{
+  "id": "6",
+  "subject": "Mover scripts/captura/dados_brutos",
+  "description": "Manter a ferramenta (capture_universal.py etc) em scripts/captura, mas mover as sessões em dados_brutos/ para capturas-api/mitm-sessions. Deixar indice_sessoes.json atualizado.",
+  "activeForm": "Movendo sessões mitmproxy",
+  "status": "completed",
+  "blocks": [],
+  "blockedBy": []
+}

@@ -1,0 +1,17 @@
+{
+  "env": {
+    "ANTHROPIC_API_KEY": "lumo_live_c690d04c0436708de8ba54a19da2dcdd983a49cc",
+    "ANTHROPIC_AUTH_TOKEN": "lumo_live_c690d04c0436708de8ba54a19da2dcdd983a49cc",
+    "ANTHROPIC_BASE_URL": "https://api.lumosel.vip",
+    "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC": "1",
+    "ANTHROPIC_MODEL": "claude-opus-4-8",
+    "ANTHROPIC_DEFAULT_OPUS_MODEL": "claude-fable-5",
+    "ANTHROPIC_DEFAULT_SONNET_MODEL": "claude-opus-5",
+    "ANTHROPIC_DEFAULT_HAIKU_MODEL": "claude-sonnet-4.5",
+    "ANTHROPIC_SMALL_FAST_MODEL": "claude-sonnet-4.5"
+  },
+  "model": "opus",
+  "effortLevel": "high",
+  "theme": "dark",
+  "switchModelsOnFlag": false
+}

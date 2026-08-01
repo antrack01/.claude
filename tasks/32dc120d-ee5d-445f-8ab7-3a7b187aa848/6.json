@@ -1,0 +1,9 @@
+{
+  "id": "6",
+  "subject": "Aplicar correcoes zero_gamma volume-based e greeks_strikes strikes",
+  "description": "Corrigir calc_structural_levels (volume-based zero_gamma) e build_greeks_strikes (strikes em vez de valores) na versao intacta de 18/Jul",
+  "activeForm": "Aplicando correcoes na versao 18/Jul",
+  "status": "completed",
+  "blocks": [],
+  "blockedBy": []
+}

@@ -1,0 +1,105 @@
+---
+name: sessao-21jul2026-resume
+description: Ponto de retomada — 21/Jul/2026 12:45 BRT — estado completo do projeto
+metadata:
+  type: session_resume
+  date: 2026-07-21
+---
+
+# Ponto de Retomada — 21/Jul/2026
+
+## Como Reiniciar
+```bash
+cd D:\SPECT\RTI-Local\novo-servidor
+python cboe_server_v2.py                     # Terminal 1
+python captura_dupla.py --compare --interval 60  # Terminal 2 (opcional)
+```
+
+## Estado do Servidor
+- **Arquivo**: `D:\SPECT\RTI-Local\novo-servidor\cboe_server_v2.py` (~3400 linhas)
+- **Porta**: 127.0.0.1:8081
+- **Fonte de dados**: OpenBB CBOE (12.094 linhas/chain QQQ)
+- **Refresh**: 60s
+- **Ratio NQ/QQQ**: 41.3562 (atualizado 21/Jul — ajustar manualmente no indicador)
+
+## Últimos Dados Antes do Fechamento
+- QQQ: spot=708, zg=697.7, mpos=710, mneg=703, zgr=41, gexo=1.57, net_gex=202k
+- NQ:  spot=29.300, zg=28.854, mpos=29.363, mneg=29.073, net_gex=8.35M
+
+## Captura Dupla Realizada
+- 335 arquivos salvos em `D:\SPECT\GBX-ORIGIN-V3\proxy_dumps\captura_comparada\2026-07-21\`
+- 6 ciclos completos com todas as 7 tabelas (incluindo greeks_majors e chain_levels)
+- API original: ~5.978 records por poll (since_ts incremental)
+
+## Fórmulas Implementadas
+
+### GEX = gamma_BS × OI × S × 0.01 ✅
+### VEX = φ(d₁) × d₂ (IV collapse) ✅
+### CEX = -γ × d₂ / (2√T) ✅
+### gexoflow = Σ(γ × vol_imb × S × 0.01 × GEXOFLOW_SCALE) ✅
+### dexoflow = Σ(δ × vol_imb × 1.0 × GEXOFLOW_SCALE) ✅
+### GEXOFLOW_SCALE = 1.0 / 176000.0 ≈ 5.68e-6
+
+## NQ Scaling
+- PRICE fields: ×41.3562 (zero_gamma, z_mlgamma, mpos_vol, etc.)
+- DEX fields: ×8.271 (net_dex = 0.2 × 41.3562)
+- GEX fields: ×41.3562 (net_gex_vol)
+
+## Endpoints (7 no total)
+1. orderflow (52 campos)
+2. classic_majors (zero + full)
+3. state_majors (zero + full)
+4. chain_strikes (classic + state × zero + full)
+5. greeks_strikes (delta + gamma + vanna + charm)
+6. greeks_majors (NOVO — agregado por tipo)
+7. chain_levels (NOVO — top 5 strikes)
+
+## Bugs Corrigidos Nesta Sessão
+
+### net_dex = 285M
+- **Causa**: FlowImpliedDealerStore incluía TODOS os contratos seeded
+- **Fixa**: Volume-based DEX do calc_dex_levels. Dealer desligado.
+
+### NQ copiava QQQ
+- **Causa**: `flow_nq = dict(_qqq_cache["flow"])` — cópia direta
+- **Fixa**: NQ flow/greeks zerados (0.0)
+
+### net_dex NQ sem escala
+- **Causa**: scale_levels_to_nq não incluía DEX/GEX fields
+- **Fixa**: Adicionado DEX_FIELDS (ratio×0.2) e GEX_FIELDS (ratio)
+
+### gexoflow/dexoflow = 0
+- **Causa 1**: Usava df_0dte sem bid/ask/volume → mudado para df_raw
+- **Causa 2**: Primeiro ciclo não seedava _prev_stk → seed explícito
+- **Causa 3**: Campo "z_gexoflow" em vez de "gexoflow" no return dict
+
+### chain_strikes major_pos_vol = 863k (GEX value)
+- **Causa**: Armazenava net_gex_vol em vez do strike
+- **Fixa**: `major_pos_vol = strike` (não `net_gex_vol`)
+
+## Problemas Conhecidos (Pendentes)
+1. **zero_gamma 1.5% abaixo do spot** (API mostra ~0.5%) — Possível skew de OI
+2. **NQ sem chain própria** — Flow/greeks zerados. Precisaria de feed NQ separado
+3. **dealer flow-implied desligado** — Seed de OI produz valores absurdos (~285M)
+4. **Strikes laterais 200 vs 29 da API** — Range muito amplo (±30% vs ±10%)
+5. **Apenas classic volume verde aparece** — Negativo e gamma não desenham
+
+## Arquivos do Projeto
+- `D:\SPECT\RTI-Local\novo-servidor\cboe_server_v2.py` — Servidor principal
+- `D:\SPECT\RTI-Local\novo-servidor\captura_dupla.py` — Captura simultânea
+- `D:\SPECT\RTI-Local\novo-servidor\validar_numerico.py` — Validador numérico
+- `D:\SPECT\RTI-Local\novo-servidor\validador_estrutural.py` — Validador estrutural
+- `D:\SPECT\RTI-Local\novo-servidor\server_output.log` — Log do servidor
+- `D:\SPECT\RTI-Local\novo-servidor\captura_output.log` — Log da captura
+
+## Documentação Salva
+- `memory/sessions/sessao-21jul2026.md` — Sessão completa
+- `memory/projects/cboe-server-v2.md` — Projeto atualizado
+- `memory/references/cboe-server-procotolos.md` — Protocolos técnicos
+- `memory/sessions/sessao-21jul2026-resume.md` — **Este arquivo (ponto de retomada)**
+
+## Sessões Anteriores
+- [[sessao-20jul2026]] — Implementação inicial
+- [[sessao-20jul2026-parte2]] — Bugs + análise captures
+- [[sessao-20jul2026-parte3]] — Correções GEX/VEX/CEX
+- [[sessao-21jul2026]] — Esta sessão

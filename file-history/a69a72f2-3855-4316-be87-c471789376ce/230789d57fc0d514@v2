@@ -1,0 +1,196 @@
+"""
+Reproduz os parsers do NT: ParseChainStrikeEntry e ParseGreekStrikeEntry.
+Testa com o formato REAL do nosso strikes_json (agora como string).
+"""
+import json
+import urllib.request
+
+def nt_parse_chain_strike_entry(entry):
+    """Reproduz ParseChainStrikeEntry do NT (linhas 789-814).
+    Formato esperado: [strike, value1, value2, [extra...]]
+    NetValue = extra[0]
+    """
+    try:
+        inner = entry[1:-1].strip()
+        arr_start = inner.index('[')
+        prefix = inner[:arr_start].rstrip(',')
+        parts = [p.strip() for p in prefix.split(',')]
+        if len(parts) < 3:
+            return None
+
+        strike = float(parts[0])
+        value1 = float(parts[1])
+        value2 = float(parts[2])
+
+        arr_inner = inner[arr_start+1 : inner.rindex(']')]
+        arr_parts = [p.strip() for p in arr_inner.split(',')]
+        net_value = float(arr_parts[0]) if arr_parts else 0.0
+
+        return {
+            "Strike": strike,
+            "Value1": value1,
+            "Value2": value2,
+            "NetValue": net_value,
+            "barLen_100": abs(net_value) * 0.01 * 100,
+        }
+    except Exception as e:
+        return {"error": str(e), "entry_truncated": entry[:80]}
+
+
+def nt_parse_greek_strike_entry(entry):
+    """Reproduz ParseGreekStrikeEntry do NT (linhas 841-864).
+    Formato esperado: [strike, val1, val2, netValue, [d1,d2,d3], extra, null]
+    """
+    try:
+        inner = entry[1:-1].strip()
+        arr_start = inner.index('[')  # inner array [d1,d2,d3]
+        arr_end = inner.index(']', arr_start)
+
+        prefix = inner[:arr_start].rstrip(',')
+        parts = [p.strip() for p in prefix.split(',')]
+        if len(parts) < 4:
+            return None
+
+        strike = float(parts[0])
+        value1 = float(parts[1])
+        value2 = float(parts[2])
+        net_value = float(parts[3])
+
+        return {
+            "Strike": strike,
+            "Value1": value1,
+            "Value2": value2,
+            "NetValue": net_value,
+            "barLen_100": abs(net_value) * 0.01 * 100,
+        }
+    except ValueError as e:
+        return {"error": f"ValueError: {e}", "entry_truncated": entry[:80]}
+    except Exception as e:
+        return {"error": str(e), "entry_truncated": entry[:80]}
+
+
+# Testar com dados REAIS do servidor
+print("=" * 60)
+print("TESTE 1: chain_strikes (ParseChainStrikeEntry)")
+print("=" * 60)
+
+try:
+    resp = urllib.request.urlopen(
+        "http://localhost:8081/?action=data&tables=chain_strikes&last=4"
+    )
+    data = json.loads(resp.read())
+    recs = data.get("chain_strikes", [])
+
+    for r in recs:
+        ct = r.get("chain_type", "?")
+        period = r.get("period", "?")
+        ticker = r.get("ticker", "?")
+
+        sj_str = r.get("strikes_json", "")
+        if not isinstance(sj_str, str) or len(sj_str) < 10:
+            continue
+
+        # O NT recebe a string JSON e passa para ParseChainStrikesJson
+        # que extrai entries entre [ ] no nível 0
+        # Cada entry é algo como [strike, val1, val2, [inner...]]
+
+        # Simular ParseChainStrikesJson extraindo entries
+        trimmed = sj_str.strip()
+        if trimmed[0] != '[':
+            print(f"  [{ticker} {ct}/{period}] Nao comeca com [")
+            continue
+
+        inner_all = trimmed[1:-1].strip()
+        entries = []
+        depth = 0
+        start = -1
+        for i, c in enumerate(inner_all):
+            if c == '[':
+                if depth == 0:
+                    start = i
+                depth += 1
+            elif c == ']':
+                depth -= 1
+                if depth == 0 and start >= 0:
+                    entries.append(inner_all[start:i+1])
+                    start = -1
+
+        # Parsear primeiras 3 entries
+        print(f"\n[{ticker} {ct}/{period}] {len(entries)} strikes, spot={r.get('spot')}")
+        for i in range(min(3, len(entries))):
+            parsed = nt_parse_chain_strike_entry(entries[i])
+            print(f"  entry[{i}]: {parsed}")
+
+        # Amostra perto do spot se tivermos strikes parseados
+        spot = r.get("spot", 0)
+        valid = []
+        for e in entries:
+            p = nt_parse_chain_strike_entry(e)
+            if p and "Strike" in p and p["Strike"] > 0:
+                valid.append(p)
+        if valid:
+            near = min(valid, key=lambda x: abs(x["Strike"] - spot))
+            print(f"  Near spot({spot}): Strike={near['Strike']:.2f} NetValue={near['NetValue']:.4f} barLen={near['barLen_100']:.1f}px")
+            all_nv = [p["NetValue"] for p in valid]
+            print(f"  NetValue range: {min(all_nv):.4f} to {max(all_nv):.4f} (max barLen={max(abs(v) for v in all_nv)*0.01*100:.0f}px)")
+
+except Exception as e:
+    print(f"Erro: {e}")
+
+
+print("\n" + "=" * 60)
+print("TESTE 2: greeks_strikes (ParseGreekStrikeEntry)")
+print("=" * 60)
+
+try:
+    resp = urllib.request.urlopen(
+        "http://localhost:8081/?action=data&tables=greeks_strikes&last=4"
+    )
+    data = json.loads(resp.read())
+    recs = data.get("greeks_strikes", [])
+
+    for r in recs:
+        gt = r.get("greek_type", "?")
+        ticker = r.get("ticker", "?")
+
+        sj_str = r.get("strikes_json", "")
+        if not isinstance(sj_str, str) or len(sj_str) < 10:
+            continue
+
+        # Simular ParseGreekStrikesJson
+        trimmed = sj_str.strip()
+        if trimmed[0] != '[':
+            continue
+
+        inner_all = trimmed[1:-1].strip()
+        entries = []
+        depth = 0
+        start = -1
+        for i, c in enumerate(inner_all):
+            if c == '[':
+                if depth == 0:
+                    start = i
+                depth += 1
+            elif c == ']':
+                depth -= 1
+                if depth == 0 and start >= 0:
+                    entries.append(inner_all[start:i+1])
+                    start = -1
+
+        print(f"\n[{ticker} {gt}] {len(entries)} entries")
+        # Parsear primeiras 3
+        for i in range(min(3, len(entries))):
+            parsed = nt_parse_greek_strike_entry(entries[i])
+            print(f"  entry[{i}]: {parsed}")
+
+        # Quantas entries o NT consegue parsear?
+        valid = 0
+        for e in entries:
+            p = nt_parse_greek_strike_entry(e)
+            if p and "Strike" in p:
+                valid += 1
+        if valid != len(entries):
+            print(f"  ⚠ APENAS {valid}/{len(entries)} strikes parseaveis pelo NT!")
+
+except Exception as e:
+    print(f"Erro: {e}")

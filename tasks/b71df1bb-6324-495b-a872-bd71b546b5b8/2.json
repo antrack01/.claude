@@ -1,0 +1,9 @@
+{
+  "id": "2",
+  "subject": "Mover dumps GexBot classificados (proxy_dumps_recuperado)",
+  "description": "Mover api/, indicator/, nosso/, orig/ de proxy_dumps_recuperado para capturas-api. Descartar outros/ (chat_completions LLM). Manter indicador de origem em subpastas.",
+  "activeForm": "Movendo dumps classificados",
+  "status": "completed",
+  "blocks": [],
+  "blockedBy": []
+}

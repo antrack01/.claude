@@ -1,0 +1,370 @@
+---
+name: cboe-server-procotolos
+description: Protocolos, processos e formato de dados do cboe_server_v2 — documentação técnica
+metadata:
+  type: reference
+  date: 2026-07-21
+---
+
+# Protocolos e Processos — cboe_server_v2
+
+---
+
+## 1. PROTOCOLO HTTP
+
+### 1.1 Endpoints
+```
+GET /indicator-api?action=validate
+  → {"status": "ok", "license_key": "local"}
+
+GET /indicator-api?action=data&tables={tables}&ticker={ticker}&last={n}
+  → {"status": "ok", table1: [...], table2: [...]}
+
+GET /indicator-api?action=poll&tables={tables}&since_ts={ts}&ticker={ticker}
+  → {table1: [...], table2: [...]}
+
+GET /indicator-api?action=reload
+  → {"status": "ok", "message": "reload scheduled"}
+```
+
+### 1.2 Parâmetros
+- `tables`: Lista separada por vírgula (orderflow,classic_majors,state_majors,chain_strikes,greeks_strikes,greeks_majors,chain_levels)
+- `ticker`: Filtro opcional (QQQ, NQ_NDX)
+- `last=n`: Últimos n records
+- `since_ts`: Timestamp UNIX para poll incremental
+
+### 1.3 Resposta Orderflow (52 campos)
+```
+Ordem: id, timestamp, datetime, date, ticker, spot,
+z_mlgamma, z_msgamma, o_mlgamma, o_msgamma,
+zero_mcall, zero_mput, one_mcall, one_mput,
+zcvr, ocvr, zgr, ogr,
+zvanna, ovanna, zcharm, ocharm,
+agg_dex, one_agg_dex, agg_call_dex, one_agg_call_dex,
+agg_put_dex, one_agg_put_dex,
+net_dex, one_net_dex, net_call_dex, one_net_call_dex,
+net_put_dex, one_net_put_dex,
+dexoflow, one_dexoflow, gexoflow, one_gexoflow,
+cvroflow, one_cvroflow,
+min_dte, sec_min_dte,
+zero_gamma, mpos_vol, mpos_oi, mneg_vol, mneg_oi,
+net_gex_vol,
+state_zero_gamma, state_mpos_vol, state_mneg_vol, state_net_gex_vol
+```
+
+### 1.4 Resposta chain_strikes
+```json
+{
+  "id": "10000001",
+  "timestamp": "1784640000",
+  "datetime": "2026-07-21 10:00:00",
+  "date": "2026-07-21",
+  "ticker": "QQQ",
+  "chain_type": "classic",
+  "period": "zero",
+  "spot": 705.48,
+  "zero_gamma": 697.74,
+  "major_pos_vol": 720,
+  "major_neg_vol": 695,
+  "major_pos_oi": 730,
+  "major_neg_oi": 690,
+  "sum_gex_vol": -30189.09,
+  "sum_gex_oi": -4523.45,
+  "strikes_json": "[[strike, net_gex_oi, net_gex_vol, [call_gex, put_gex, call_dex, put_dex, net_dex]], ...]"
+}
+```
+
+### 1.5 Resposta greeks_strikes
+```json
+{
+  "id": "20000001",
+  "timestamp": "1784640000",
+  "datetime": "2026-07-21 10:00:00",
+  "date": "2026-07-21",
+  "ticker": "QQQ",
+  "greek_type": "gamma",
+  "period": "zero",
+  "spot": 705.48,
+  "major_positive": 0.14,
+  "major_negative": -0.08,
+  "major_long_gamma": 705,
+  "major_short_gamma": 695,
+  "strikes_json": "[[strike, call, put, net, [d0, d1, d_full], 0, null], ...]"
+}
+```
+
+### 1.6 Resposta greeks_majors (NOVO)
+```json
+{
+  "id": "20000001",
+  "timestamp": "...",
+  "datetime": "...",
+  "date": "...",
+  "ticker": "QQQ",
+  "greek_type": "vanna",
+  "period": "zero",
+  "spot": "705.48",
+  "major_positive": "2857.67",
+  "major_negative": "-2642.57"
+}
+```
+
+### 1.7 Resposta chain_levels (NOVO)
+```json
+{
+  "id": "30000001",
+  "timestamp": "...",
+  "datetime": "...",
+  "date": "...",
+  "ticker": "QQQ",
+  "chain_type": "classic",
+  "period": "zero",
+  "spot": "705.48",
+  "pos1": "705",
+  "pos2": "710",
+  "pos3": "715",
+  "pos4": "720",
+  "pos5": "725",
+  "neg1": "695",
+  "neg2": "697",
+  "neg3": "690",
+  "neg4": "685",
+  "neg5": "680"
+}
+```
+
+---
+
+## 2. PROCESSO DE CÁLCULO (60s)
+
+### 2.1 Fluxo QQQ
+```
+fetch_cboe_chain("QQQ")
+  → OpenBB CBOE API
+  → 12.094 linhas brutas (29 colunas: strike, bid, ask, last, volume, gamma, delta, iv, ...)
+  → Tempo: ~5s
+
+prepare_chain(df_raw, spot)
+  → Pivot por option_type (call/put)
+  → Colunas: strike, call_gamma, put_gamma, call_oi, put_oi, call_delta, put_delta, call_iv, put_iv, call_vol, put_vol
+  → 6.047 combinações strike×expiration
+  → DTE range: 0 a 878 (34 expirations únicas)
+
+calc_dex_levels(df, spot, dte_filter=0)
+  → Filtra 0DTE (DTE=0)
+  → agg_call_dex = Σ(call_delta × call_oi)  → negativo (short calls)
+  → agg_put_dex  = Σ(put_delta × put_oi)    → positivo (short puts)
+  → net_dex      = Σ(call_vol_delta × 100) + Σ(put_vol_delta × 100)
+  → net_dex usa VOLUME, não OI (diferença de agg_dex)
+
+calc_gex_levels(df, spot)
+  → z_mlgamma = strike com maior call_gex (0DTE)
+  → z_msgamma = strike com maior put_gex (0DTE)
+  → zero_gamma = strike onde call_gex ≈ put_gex (net_gex cruza zero)
+  → net_gex_vol = Soma de GEX volume-based
+
+calc_overnight_levels(df, spot)
+  → o_mlgamma = strike com maior call_gex (all-DTE)
+  → one_agg_dex = agg_dex all-DTE
+  → one_net_dex = net_dex all-DTE (volume-based)
+
+FlowCalculator.update(df, spot, df_raw)
+  → _calc_exposures: gamma_exp, vanna_exp, dex_exp (OI-based)
+  → EMA smoothing (alpha=0.10) entre ciclos
+  → zgr = gamma_exp - prev_gamma_exp (delta entre ciclos)
+  → zcvr = vanna_exp - prev_vanna_exp
+  → _calc_imbalance_gexoflow: gexoflow via volume delta classificado
+  → _calc_imbalance_dexoflow: dexoflow via volume delta classificado
+  → Primeiro ciclo: flows zerados (baseline)
+
+calc_second_order_greeks(df, spot)
+  → VEX: φ(d₁) × d₂ (IV collapse, sem /σ)
+  → Charm: -γ × d₂ / (2√T)
+  → zvanna/zcharm para 0DTE, ovanna/ocharm para all-DTE
+
+build_chain_strikes(df, spot, period, chain_type)
+  → strikes_json: array por strike com GEX/DEX
+  → classic: σ > 0, state: σ=0 fixo
+
+build_greeks_strikes(df, spot, greek_type, period)
+  → strikes_json: array por strike com gregos + d-array
+  → greek_type: delta, gamma, vanna, charm
+```
+
+### 2.2 Fluxo NQ
+```
+scale_levels_to_nq(levels_qqq, spot_qqq, ratio=41.155)
+  → PRICE: ×41.155 (zero_gamma, z_mlgamma, etc.)
+  → DEX: ×8.231 (net_dex, agg_dex, etc.)
+  → GEX: ×41.155 (net_gex_vol, state_net_gex_vol)
+
+scale_chain_strikes_nq(cs, ratio)
+  → Interpola strikes QQQ×ratio para step $8 (range ±2% spot NQ)
+  → Range QQQ: step $5, ±10%
+  → Range NQ: step $8, ±2%
+
+NOTA: flow e greeks do NQ são ZERADOS (não copiados do QQQ).
+NQ não tem chain própria — usa QQQ escalado.
+```
+
+---
+
+## 3. FÓRMULAS MATEMÁTICAS
+
+### 3.1 Black-Scholes Greeks
+```
+d₁ = (ln(S/K) + (r + σ²/2)T) / (σ√T)
+d₂ = d₁ - σ√T
+φ(x) = e^(-x²/2) / √(2π)   [PDF normal]
+
+gamma_BS = φ(d₁) / (S × σ × √T)     [gamma por $]
+vanna_BS = -φ(d₁) × d₂ / σ           [vanna padrão BS]
+charm    = -γ × d₂ / (2√T)           [charm padrão BS]
+```
+
+### 3.2 GexBot Adaptações
+```
+GEX = gamma_BS × OI × S × 0.01
+    = φ(d₁) × OI / (σ√T) × 0.01
+
+VEX = φ(d₁) × d₂                     [IV collapse, NÃO é vanna_BS]
+    ≠ -φ(d₁) × d₂ / σ                 [vanna_BS — NÃO usamos]
+
+CEX = -γ × d₂ / (2√T)                [charm padrão BS — mantido]
+```
+
+### 3.3 Imbalance Flows
+```
+vol_imb = side × vol_delta × confidence
+
+classificação:
+  last ≥ ask - edge  → buy (side=+1, conf=0.55)
+  last ≤ bid + edge  → sell (side=-1, conf=0.55)
+  last > midpoint    → buy (side=+1, conf=0.35)
+  last < midpoint    → sell (side=-1, conf=0.35)
+
+gexoflow = Σ(call_γ × call_vol_imb × S × 0.01)
+         - Σ(put_γ  × put_vol_imb  × S × 0.01)
+
+dexoflow = Σ(call_δ × call_vol_imb × 100)
+          + Σ(put_δ  × put_vol_imb  × 100)
+```
+
+### 3.4 NQ Scaling
+```
+ratio = spot_cboe_ndx / spot_qqq ≈ 41.155
+
+PRICE_field_NQ = PRICE_field_QQQ × ratio
+DEX_field_NQ   = DEX_field_QQQ × 0.2 × ratio = DEX_field_QQQ × 8.231
+GEX_field_NQ   = GEX_field_QQQ × ratio
+
+DEX ratio derivation:
+  NQ contract: $20 × NQ_index ≈ $580k
+  QQQ contract: 100 shares × QQQ_price ≈ $70.5k
+  ratio = (20 × NQ) / (100 × QQQ) = 0.2 × 41.155 = 8.231
+```
+
+---
+
+## 4. ESTRUTURA DE DADOS CBOE (OpenBB)
+
+### 4.1 Raw Chain (29 colunas por opção)
+```
+strike, option_type, expiration, dte,
+bid, ask, bid_size, ask_size,
+last_trade_price, last_trade_time,
+volume, open_interest,
+implied_volatility,
+delta, gamma, theta, vega, rho,
+theoretical_price,
+underlying_price, underlying_symbol,
+contract_symbol,
+open, high, low, close,
+change, change_percent, prev_close, tick
+```
+
+### 4.2 Prepared Chain (15 colunas, pivoted)
+```
+strike, expiration, dte,
+call_gamma, put_gamma, call_gamma_is_bs, put_gamma_is_bs,
+call_iv, put_iv,
+call_oi, put_oi,
+call_delta, put_delta,
+call_vol, put_vol
+```
+
+### 4.3 DTE Categories
+- DTE=0: Opções que expiram hoje (weekly W)
+- DTE=1-10: Próximas semanas
+- DTE=11-45: Mensais próximas
+- DTE=46-180: Trimestrais
+- DTE=180+: Longas datas (LEAPS)
+
+---
+
+## 5. TIMELINE DA SESSÃO 21/Jul
+
+| Hora BRT | Evento |
+|----------|--------|
+| 10:01 | Início da sessão, revisão de código |
+| 10:10 | Criação do captura_dupla.py |
+| 10:22 | Servidor reiniciado com CSVs limpos |
+| 10:24 | Dados CBOE ao vivo (12.094 linhas) |
+| 10:29 | net_dex=285M identificado |
+| 10:42 | Correção: NQ não copia QQQ |
+| 10:47 | Correção: net_dex volume-based |
+| 10:48 | Correção: scale_levels_to_nq com DEX/GEX fields |
+| 10:50 | NQ scaling funcionando (net_dex -121k ≠ QQQ -14k) |
+| 11:00 | Implementação imbalance gexoflow |
+| 11:15 | Bug: _prev_stk não era seedado |
+| 11:30 | Bug: nome campo "z_gexoflow" em vez de "gexoflow" |
+| 11:53 | gexoflow imbalance funcionando (280k) |
+| 11:55 | greeks_majors + chain_levels endpoints OK |
+| 11:59 | Captura dupla rodando, documentação salva |
+
+---
+
+## 6. VALIDAÇÃO CONTRA CAPTURES (16/Jul)
+
+Resultado: **44.853 testes passaram, 35 falharam** (0.08%)
+
+### OK:
+- zero_gamma/spot ≈ 1.004 (diferença de 0.33% da API)
+- VEX: zvanna, ovanna, zcharm, ocharm com valores consistentes
+- agg_dex = agg_call_dex + agg_put_dex ✅
+- classic_majors: todos os campos com ranges esperados
+- state_majors: idem
+
+### Falhas esperadas:
+- zero_gamma ausente em alguns campos orderflow (preenchido em chain_strikes)
+- gexoflow/dexoflow como derivada temporal (agora imbalance-based)
+- net_dex flow-implied (agora volume-based)
+
+---
+
+## 7. COMANDOS DE OPERAÇÃO
+
+```bash
+# Terminal 1 — Servidor
+cd D:\SPECT\RTI-Local\novo-servidor
+python cboe_server_v2.py
+
+# Terminal 2 — Captura Dupla
+python captura_dupla.py --compare --interval 60
+
+# Terminal 3 — Consultas Rápidas
+# QQQ
+curl "http://127.0.0.1:8081/indicator-api?action=data&tables=orderflow&last=1&ticker=QQQ"
+# NQ
+curl "http://127.0.0.1:8081/indicator-api?action=data&tables=orderflow&last=1&ticker=NQ_NDX"
+# Greeks Majors
+curl "http://127.0.0.1:8081/indicator-api?action=data&tables=greeks_majors&last=4&ticker=QQQ"
+# API Original
+curl "http://134.209.228.88:8080/indicator-api?action=poll&tables=orderflow&since_ts=0&hwid=5726A462E46742B7&license_key=1784214960757"
+
+# Validação Numérica (offline)
+python validar_numerico.py
+
+# Validação Estrutural
+python validador_estrutural.py
+```

@@ -1,0 +1,18 @@
+using System;
+using System.Collections.Generic;
+
+namespace NinjaTrader.NinjaScript.Indicators
+{
+	public class GammaLevelRecordV3_Local : GammaLevelRecordV3
+	{
+		// NOVO: Dados por Strike (Chain Strikes)
+		public List<StrikeLevelData> ClassicStrikes { get; set; }
+		public List<StrikeLevelData> StateStrikes { get; set; }
+
+		// NOVO: Dados por Strike (Greeks Strikes)
+		public List<StrikeLevelData> DeltaStrikes { get; set; }
+		public List<StrikeLevelData> GammaStrikes { get; set; }
+		public List<StrikeLevelData> VannaStrikes { get; set; }
+		public List<StrikeLevelData> CharmStrikes { get; set; }
+	}
+}

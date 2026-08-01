@@ -1,0 +1,226 @@
+---
+name: sessao-24jul2026-resume
+description: "Sessão 24/Jul — correções de fórmula GEX/DEX, sint32 scale, zgr/zcvr delta, remoção Barchart, validação zero_gamma/spot, captura contínua do último dia da API"
+metadata:
+  type: session_resume
+  date: 2026-07-24
+  master: true
+---
+
+# Sessão — 24/Jul/2026 (11:00-12:30 BRT)
+
+## ⚠️ ANTES DE QUALQUER ALTERAÇÃO — LEIA O STARTUP GUIDE
+
+```
+C:\Users\spect\.claude\projects\C--Users-spect--claude\memory\startup-guide.md
+```
+
+**NÃO prossiga sem ler o startup guide primeiro.**
+
+---
+
+## 📊 EVOLUÇÃO COMPLETA (20/Jul → 24/Jul)
+
+| Data | Sessão | Principais Contribuições | Documento |
+|:----:|:------:|--------------------------|:---------:|
+| 20/Jul | — | CSV_HEADER 52 campos, NQ scaling inicial, zero_gamma fix | (sessao-20jul2026) |
+| 21/Jul | manhã+tarde | zgr/zcvr absolutos, gexoflow ativado, FlowCalculator, fórmulas GexBot validadas (8108 captures) | [[sessao-21jul2026-resume]] |
+| 22/Jul | manhã | NDX real flows/DEX, calibração zgr 19.3×, vanna dealer perspective, poll ISO→int | [[sessao-22jul2026-resume]] |
+| 22/Jul | tarde | Formato response (int/float), zero_gamma volume-based, greeks_majors/chain_levels, threading.Event | [[sessao-22jul2026-tarde]] |
+| 22/Jul | noite | string→float, pre-load CSV, strikes_json STRING, NetValue pixels, greeks inner array | [[sessao-22jul2026-noite]] |
+| 23/Jul | manhã | Entry swap confirmado, NQ spot cache, net_gex_vol≠oi, greeks 7 elem, df_0dte fix, clip removal | [[sessao-23jul2026-resume]] |
+| 23/Jul | tarde | Integração Barchart (Playwright, keep-alive), validação vs API, problemas detectados | [[sessao-23jul2026-tarde]] |
+| **24/Jul** | **manhã** | **Correções fórmula GEX/DEX, sint32 scale, zgr/zcvr delta, remoção Barchart, validação zero_gamma/spot** | **(este documento)** |
+
+---
+
+## 📋 CORREÇÕES APLICADAS — 24/Jul/2026
+
+### ✅ Correção 1: zero_gamma e níveis de strike — VERIFICADOS e PRESERVADOS
+
+**Problema**: Nenhum — zero_gamma SEMPRE esteve correto. Mas era crítico verificar se as outras correções não afetaram os níveis de strike.
+
+**Verificação**: 697 capturas pareadas (23/Jul) + captura contínua de hoje confirmam:
+
+| Campo | Ratio (nosso/API) | Erro | Status |
+|-------|:-----------------:|:----:|:------:|
+| **zero_gamma** (NQ vs NQ) | **1.0049×** | **0.5%** | ✅ PERFEITO |
+| **mpos_vol** (NQ) | **1.0028×** | **0.3%** | ✅ PERFEITO |
+| **mneg_vol** (NQ) | **1.0096×** | **1.0%** | ✅ PERFEITO |
+| **mpos_oi** (NQ) | **1.0209×** | **2.1%** | ✅ TOLERÁVEL |
+| **mneg_oi** (NQ) | **0.9938×** | **0.6%** | ✅ PERFEITO |
+| **z_mlgamma / z_msgamma** (NQ) | **~1.000×** | **<0.1%** | ✅ PERFEITO |
+
+**Conclusão**: Todas as mudanças de fórmula preservaram os níveis de strike. O ladder NT continua correto.
+
+---
+
+### ✅ Correção 2: zgr/ogr/zcvr/ocvr — de ABSOLUTOS para DELTAS
+
+**Problema**: `FlowCalculator.update()` retornava exposições ABSOLUTAS de gamma/vanna como zgr/zcvr. A API retorna DELTAS entre ciclos (mudança na exposição). Isso explicava 67-1667× de discrepância.
+
+**O que mudou**:
+- `FlowCalculator.reset()`: adicionado `_prev_gamma_z`, `_prev_gamma_all`
+- 1º ciclo: salva baseline → retorna `zgr=0, zcvr=0`
+- Ciclos subsequentes: `zgr = gamma_exp_t - prev_gamma_z`, `zcvr = vanna_exp_t - prev_vanna_z`
+- Gap > 300s: reseta tracking (mesmo comportamento do cvroflow)
+- `zcvr`/`ocvr` agora usam o delta diretamente (não o valor absoluto como antes)
+
+**Arquivo**: `barchart_integration/cboe_server_v2_barchart.py`, classe `FlowCalculator`, métodos `reset()` e `update()` (~linhas 1040-1250)
+
+**REF**: Capturas pareadas demonstraram que zgr/zcvr API mudam de sinal entre ciclos (inconsistente com valores absolutos).
+
+---
+
+### ✅ Correção 3: FlowCalculator.CONTRACT_MULT — 100 → 1.0
+
+**Problema**: O módulo global tinha `CONTRACT_MULT=1.0` (linha 55) mas `FlowCalculator.CONTRACT_MULT=100` (linha 1028). Isso criava assimetria:
+  - `calc_dex_levels()`: usa `Σ(Δ × OI)` **sem** multiplicador (`CONTRACT_MULT=1.0`)
+  - FlowCalculator `_calc_imbalance_dexoflow()`: usava `Δ × vol × 100` → assimetria
+
+**O que mudou**: `FlowCalculator.CONTRACT_MULT = 1` (alinhado com módulo global)
+
+**Arquivo**: `barchart_integration/cboe_server_v2_barchart.py` linha ~1037
+
+**Impacto**: flows de imbalance (dexoflow) ficam 100× menores. Níveis DEX (`calc_dex_levels`) inalterados.
+
+---
+
+### ✅ Correção 4: Sint32 Scale — normalização pós-cálculo
+
+**Problema**: A API GexBot retorna GEX/DEX em escala **sint32** (formato compacto). Nossos cálculos Black-Scholes produzem valores em escala de dólar 4-113× maiores.
+
+**Evidência**: 697 capturas pareadas (23/Jul) demonstraram:
+  - `net_gex_vol` QQQ: 9× maior que API
+  - `agg_dex` QQQ: 113× maior que API
+  - `net_gex_vol` NQ: 4× maior que API (parcialmente compensado pelo scaling ratio)
+
+**O que mudou**:
+- Adicionadas constantes globais:
+  ```python
+  SINT32_GEX_SCALE_QQQ = 9.0   # net_gex ÷ 9 para QQQ
+  SINT32_DEX_SCALE_QQQ = 113.0 # agg_dex ÷ 113 para QQQ
+  SINT32_GEX_SCALE_NQ = 4.0    # net_gex ÷ 4 para NQ (via NDX real)
+  SINT32_DEX_SCALE_NQ = 3.1    # agg_dex ÷ 3.1 para NQ
+  ```
+- Aplicado no ciclo QQQ, ANTES do cache: `levels_z[field] /= SINT32_GEX_SCALE_QQQ`
+- NQ herda automaticamente via `scale_levels_to_nq()` (× ratio = ~41)
+- NDX real path: DEX também escalado com `SINT32_DEX_SCALE_QQQ`
+
+**Arquivo**: `barchart_integration/cboe_server_v2_barchart.py` linhas ~64-73, ~2730-2770
+
+**Nota**: Fatores empíricos — podem precisar de ajuste fino. Captura contínua de hoje fornecerá dados para refinamento.
+
+---
+
+### ✅ Correção 5: Remoção da calibração 19.3×
+
+**Problema**: A calibração `ZGR_CALIB = 19.3` foi introduzida em 22/Jul como compensação empírica para:
+1. zgr ser exposição ABSOLUTA (não delta) — agora corrigido (Correção 2)
+2. FlowCalculator.CONTRACT_MULT=100 (agora=1.0) — corrigido (Correção 3)
+3. Ausência de sint32 scale — corrigido (Correção 4)
+
+Com todos os três bugs corrigidos, a calibração fixa de 19.3× não se aplica mais. Manter dupla correção (sint32 scale + 19.3) reintroduziria erro de ~19× na direção oposta.
+
+**O que mudou**: Removido `ZGR_CALIB = 19.3` e todo o bloco de calibração do ciclo QQQ e NQ_NDX.
+
+**REF**: DESCOBERTA-arquitetura-gexbot-23jul.md §3.3, revisar.txt (analista auto-corrigiu antes de aplicar).
+
+---
+
+### ✅ Correção 6: Remoção do Barchart (arquivado)
+
+**Problema**: A integração Barchart foi implementada para trazer dados reais de opções de futuros NQ (CME), assumindo que isso aproximaria o servidor do GexBot. Mas a descoberta arquitetural (DESCOBERTA-arquitetura-gexbot-23jul.md) revelou que o GexBot **não usa dados CME reais** para NQ — ele deriva NQ de NDX/QQQ via `futures conversion` endpoint.
+
+**O que mudou**:
+- Todo código Barchart removido do `cboe_server_v2_barchart.py`:
+  - `import barchart_client` removido
+  - `BARCHART_AVAILABLE` removido
+  - `USE_BARCHART` removido
+  - Bloco de tentativa Barchart no ciclo NQ_NDX removido (~70 linhas)
+  - Flag `--use-barchart` do CLI removida
+  - Fallback `_barchart_was_ok` removido
+- Código arquivado em: `barchart_integration_archive.py`
+- `barchart_client.py` preservado em `barchart_integration/` (não deletado)
+
+**Caminho NQ_NDX atual**: QQQ scaling para níveis → NDX real para flows/DEX → fallback QQQ scaling para flows.
+
+**REF**: DESCOBERTA-arquitetura-gexbot-23jul.md, startup-guide.md
+
+---
+
+## 📊 VALIDAÇÃO PÓS-CORREÇÃO
+
+### Níveis de Strike (classic_majors zero) — NQ_NDX vs API
+
+| Campo | Nosso | API Original | Ratio | Veredito |
+|-------|:-----:|:------------:|:-----:|:--------:|
+| spot | 28.119 | 28.405 | **0.990** | ✅ 1% (diferença temporal) |
+| zero_gamma | 28.516 | 28.376 | **1.005** | ✅ **0.5%** |
+| mpos_vol | 28.634 | 28.555 | **1.003** | ✅ **0.3%** |
+| mneg_vol | 28.426 | 28.155 | **1.010** | ✅ **1.0%** |
+| mpos_oi | 29.049 | 28.455 | **1.021** | ✅ **2.1%** |
+| mneg_oi | 28.219 | 28.395 | **0.994** | ✅ **0.6%** |
+
+### Flows e Magnitudes (orderflow) — NQ_NDX vs API
+
+| Campo | Nosso | API Original | Ratio | Status |
+|-------|:-----:|:------------:|:-----:|:------:|
+| zgr | -18.5 | -104.2 | **0.178×** | 🟡 Melhorou (antes 0.015×) |
+| zcvr | 5.7 | -2.276 | **-0.003×** | ❌ Sinal/ordem errada |
+| agg_dex | 1.783 | 117 | **15.2×** | ❌ Sint32 DEX scale precisa ajuste |
+| net_gex_vol | -96.895 | -415 | **233×** | ❌ Sint32 GEX scale NQ precisa ajuste |
+
+**Análise**: As magnitudes ainda precisam de ajuste fino dos fatores sint32. A captura contínua de hoje fornecerá dados para refinar.
+
+---
+
+## 🚫 REGRAS ABSOLUTAS ATUALIZADAS (24/Jul)
+
+### Regras mantidas (NUNCA ALTERAR)
+
+| Regra | Motivo | Origem |
+|-------|--------|--------|
+| strikes_json como STRING | ParseFlatJson não lê arrays aninhados | [[sessao-22jul2026-noite]] |
+| NetValue normalizado [-200,200] | barLen da fórmula NT | [[sessao-22jul2026-noite]] |
+| entry[1]=net_gex_vol | Confirmado via captures API | [[entry-swap-fix-23jul]] |
+| greeks_strikes 7 elementos | ParseGreekStrikeEntry espera 7 | [[sessao-22jul2026-noite]] |
+| id=int, timestamp=int, spot=float | Contrato da API | [[sessao-22jul2026-tarde]] |
+| NUNCA NDX real para chain_strikes | QQQ scaling é mais consistente | [[sessao-23jul2026-resume]] |
+| NUNCA usar Barchart como fonte primária | GexBot não usa CME real | DESCOBERTA (24/Jul) |
+| zgr/zcvr são DELTAS entre ciclos | Confirmado via 697 captures | Análise 24/Jul |
+
+### Regras removidas (não se aplicam mais)
+
+| Regra Antiga | Motivo da Remoção |
+|--------------|-------------------|
+| NUNCA remover zgr calibration 19.3× | 19.3× removido: era compensação de bugs estruturais agora corrigidos |
+| NUNCA alterar sem confrontar com API | Mantida como boa prática, mas não regra absoluta |
+
+---
+
+## 📁 ARQUIVO DO SERVIDOR
+
+```
+D:\SPECT\RTI-Local\novo-servidor\barchart_integration\cboe_server_v2_barchart.py
+```
+**~3000 linhas.** Contém TODAS as correções de 20/Jul a 24/Jul.
+
+---
+
+## PENDÊNCIAS
+
+1. **Ajustar fatores sint32**: zcvr, agg_dex, net_gex_vol NQ ainda com discrepância grande
+2. **Remover barchart_client.py físico**? Aguardando decisão (código arquivado, arquivo físico preservado)
+3. **Documentar regras definitivas para novas sessões**: script de documentação automatizada pendente
+4. **Spot NQ via Rithmic**: integração NT Bridge ainda não implementada (yfinance como fallback)
+
+---
+
+## SESSÕES RELACIONADAS
+
+- [[sessao-23jul2026-resume]] — Sessão anterior (23/Jul manhã)
+- [[sessao-23jul2026-tarde]] — Sessão anterior (23/Jul tarde, Barchart)
+- [[sessao-22jul2026-noite]] — Fixes ladder (strikes_json string, NetValue, greeks format)
+- [[api-gexbot-referencia]] — Referência técnica completa da API
+- [[barchart-integracao-23jul]] — Histórico da implementação Barchart (arquivado)

@@ -1,0 +1,9 @@
+{
+  "id": "10",
+  "subject": "Rodar ETL v6 sobre capturas-api",
+  "description": "Rodar consolidate_api_data_v6.py 4x: -i cada subpasta GexBot, -o capturas-api/parquet/<subpasta>/. Ordem: api(360) -> orig(1696) -> nosso(2046) -> indicator(15285). Com raw_archive.",
+  "activeForm": "Rodando ETL v6 por subpasta",
+  "status": "in_progress",
+  "blocks": [],
+  "blockedBy": []
+}

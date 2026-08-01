@@ -1,0 +1,16 @@
+using System;
+
+namespace NinjaTrader.NinjaScript.Indicators
+{
+	public enum LadderDataSource
+	{
+		ClassicVolume,
+		ClassicOI,
+		StateVolume,
+		StateOI,
+		Delta,
+		Gamma,
+		Vanna,
+		Charm
+	}
+}

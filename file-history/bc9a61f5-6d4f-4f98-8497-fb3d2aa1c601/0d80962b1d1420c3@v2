@@ -1,0 +1,118 @@
+# STATUS.md — Novo Servidor cboe_server_v2
+**Data:** 20/Jul/2026 (atualizado — pós-correções)
+**Workstation:** SPECT
+**Diretório:** `D:\SPECT\RTI-Local\novo-servidor\`
+**Arquivo principal:** `cboe_server_v2.py` (2406 linhas)
+
+---
+
+## Estado Atual
+
+✅ **IMPLEMENTAÇÃO CONCLUÍDA** — Fases 0-8 completas.
+
+### Correções de 20/Jul
+- ✅ `calc_dex_levels`: bug `strikes_arr` corrigido (NameError fatal)
+- ✅ `calc_dex_levels`: `net_dex` agora usa volume em vez de OI
+- ✅ `FlowCalculator`: filtro `gamma_is_bs` removido (instabilidade + NameError no log)
+- ✅ `calc_second_order_greeks`: filtro `gamma_is_bs` removido (sinal zvanna invertido)
+- ✅ `zgr` estabilizado: sinal forçado a bater com `gamma_exp`
+- ✅ `_scale_chain_strikes_nq` reescrita: interpola strikes NQ para step $8.0 (era $205)
+- ✅ `_scale_greeks_strikes_nq` reescrita: mesma interpolação
+- ✅ EMA_ALPHA=0.10 no FlowCalculator para suavização entre ciclos de 60s
+
+---
+
+## O que foi IMPLEMENTADO (Fases 1-8)
+
+| Fase | Componente | Status | Detalhes |
+|------|-----------|--------|----------|
+| 1 | `calc_dex_levels` | ✅ | agg usa OI, net usa volume; dealer sign (call negativo, put positivo) |
+| 2 | `calc_walls` | ✅ | Call/Put Wall por OI e Vol, sem CONTRACT_MULT |
+| 2 | `calc_gex_curve_levels` | ✅ | Zero crossing GEX com filtro ±15% do spot |
+| 2 | `calc_structural_levels` | ✅ | Cumsum GEX com percentil de liquidez |
+| 2 | `calc_gex_levels` | ✅ | Agregador: níveis, walls, zero_gamma (structural -> dinamico -> walls) |
+| 3 | `calc_overnight_levels` | ✅ | o_mlgamma/o_msgravity com ALL-DTE (nao copia de 0DTE) |
+| 4 | `FlowCalculator` | ✅ | zgr/zcvr/gexoflow gap guard 180s, exclui strikes BS |
+| 5 | `calc_second_order_greeks` | ✅ | Vanna/charm via BS, sem multiplicadores |
+| 6 | `build_chain_strikes` | ✅ | classic/state, zero/full, strikes_json no formato da API |
+| 7 | `build_greeks_strikes` | ✅ | delta/gamma/vanna/charm, period=zero |
+| 8 | `fetch_and_write` integrado | ✅ | Loop completo com todas as tabelas no dataset |
+
+## Decisoes de Design
+
+| Decisão | Escolha | Evidência |
+|---------|---------|-----------|
+| CONTRACT_MULT | **1.0** (sem multiplicador) | API real usa sint32 |
+| NET_GEX_MULT | **1.0** (sem multiplicador) | API real usa sint32 |
+| agg_* vs net_* | **agg=OI, net=volume** | Confirmado via 2024 records |
+| Sinal DEX | **Dealer perspective** (call neg, put pos) | 2024/2024 records consistentes |
+| state/classic ratio | **state = classic x 0.25** | Análise da API real |
+| Gap guard | **180s** | Evita spikes pós-restart |
+
+## Descobertas da Análise
+
+### 1. Sinal DEX na API real
+- `agg_call_dex` SEMPRE negativo (2024/2024 records)
+- `agg_put_dex` SEMPRE positivo (2024/2024 records)
+- `net_dex = net_call_dex + net_put_dex` (NAO agg_dex)
+- `agg_dex = agg_call_dex + agg_put_dex`
+
+### 2. agg vs net
+- `agg_call_dex` = -sum(call_delta x call_oi) — dealer perspective
+- `net_call_dex` = -sum(call_delta x call_volume) — dealer perspective, usa volume
+- `agg_put_dex` = -sum(put_delta x put_oi) = sum(|put_delta| x put_oi) — dealer perspective
+- `net_put_dex` = -sum(put_delta x put_volume) — dealer perspective, usa volume
+
+### 3. Escala sint32
+- API real: campos de flow/greeks sao sint32 sem multiplicador
+- Servidor NOVO: CONTRACT_MULT=1.0, NET_GEX_MULT=1.0 (default)
+- Impacto: zcvr esperado na escala correta (~2000, nao ~1.27M)
+
+### 4. chain_strikes
+- chain_type="classic" | "state" (state = classic x 0.25)
+- period="zero" | "full"
+- strikes_json = [strike, net_gex_oi, net_gex_vol, [call_gex, put_gex, call_dex, put_dex, net_dex]]
+
+### 5. greeks_strikes
+- greek_type="delta" | "gamma" | "vanna" | "charm"
+- period="zero" (apenas)
+- strikes_json = [strike, call_val, put_val, net_val, [0dte, 1dte, full], 0, null]
+
+---
+
+## Proximos Passos
+
+### Segunda-Feira (teste em pregao)
+
+```bash
+cd D:\SPECT\RTI-Local\novo-servidor
+
+# Terminal 1: rodar servidor
+python cboe_server_v2.py
+
+# Terminal 2: testar endpoints
+curl "http://127.0.0.1:8081/indicator-api?action=validate"
+curl "http://127.0.0.1:8081/indicator-api?action=data&tables=orderflow,classic_majors,state_majors&last=1"
+curl "http://127.0.0.1:8081/indicator-api?action=data&tables=chain_strikes&ticker=QQQ"
+curl "http://127.0.0.1:8081/indicator-api?action=data&tables=greeks_strikes&ticker=QQQ"
+
+# Validar estrutura contra captures
+python validador_estrutural.py
+```
+
+### Validacao numerica
+Comparar os valores retornados pelo servidor com os JSONs capturados em:
+`D:\SPECT\GBX-ORIGIN-V3\proxy_dumps\captures\`
+
+### Teste com NinjaTrader
+Conectar indicador RetailTraderPointV3_Local ao servidor e verificar se os graficos correspondem.
+
+---
+
+## Referencias
+
+- `PLANO.md` — Plano de implementacao (9 fases, todas concluidas)
+- `validador_estrutural.py` — Validador de schema contra captures da API
+- `relatorio_validacao.txt` — Relatorio gerado pelo validador
+- `D:\SPECT\RTI-Local\Projeto new server\SPEC (4).md` — Contrato de saida
+- `D:\SPECT\GBX-ORIGIN-V3\proxy_dumps\captures\` — JSONs capturados da API real

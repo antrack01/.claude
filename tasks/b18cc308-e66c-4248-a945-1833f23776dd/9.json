@@ -1,0 +1,9 @@
+{
+  "id": "9",
+  "subject": "Fase 4: Integrar cboe_server com proxy",
+  "description": "Fazer proxy fazer fallback: tenta API real, se falhar usa cboe_server local",
+  "activeForm": "Integrando com proxy",
+  "status": "pending",
+  "blocks": [],
+  "blockedBy": []
+}

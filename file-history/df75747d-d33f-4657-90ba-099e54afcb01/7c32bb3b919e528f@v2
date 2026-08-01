@@ -1,0 +1,25 @@
+$paths = @(
+    'C:\Program Files\rtraderpro*',
+    'C:\Program Files (x86)\rtraderpro*',
+    'C:\Program Files\R Trader Pro*',
+    'C:\Program Files (x86)\R Trader Pro*',
+    "$env:LOCALAPPDATA\rtraderpro*",
+    "$env:LOCALAPPDATA\R Trader Pro*",
+    "$env:APPDATA\rtraderpro*",
+    "$env:APPDATA\R Trader Pro*",
+    "$env:USERPROFILE\Desktop\*rtrader*",
+    "$env:USERPROFILE\Desktop\*R Trader*"
+)
+foreach ($p in $paths) {
+    $items = Get-ChildItem $p -ErrorAction SilentlyContinue
+    if ($items) {
+        $items | Select-Object FullName, Length, LastWriteTime | Format-Table -AutoSize
+    }
+}
+# Also check Add/Remove Programs
+Get-ItemProperty "HKLM:\Software\Microsoft\Windows\CurrentVersion\Uninstall\*" |
+    Where-Object { $_.DisplayName -like "*rtrader*" -or $_.DisplayName -like "*R Trader*" } |
+    Select-Object DisplayName, InstallLocation, DisplayVersion | Format-Table -AutoSize
+Get-ItemProperty "HKLM:\Software\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall\*" -ErrorAction SilentlyContinue |
+    Where-Object { $_.DisplayName -like "*rtrader*" -or $_.DisplayName -like "*R Trader*" } |
+    Select-Object DisplayName, InstallLocation, DisplayVersion | Format-Table -AutoSize

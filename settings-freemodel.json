@@ -1,0 +1,22 @@
+{
+  "env": {
+    "ANTHROPIC_API_KEY": "fe_oa_aa1eb37f2e3d6622152f4ab0953df6e3e524886f4c8b68c1",
+    "ANTHROPIC_AUTH_TOKEN": "fe_oa_aa1eb37f2e3d6622152f4ab0953df6e3e524886f4c8b68c1",
+    "ANTHROPIC_BASE_URL": "https://cc.freemodel.dev",
+    "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC": "1",
+    "ANTHROPIC_MODEL": "claude-fable-5",
+    "ANTHROPIC_DEFAULT_OPUS_MODEL": "claude-fable-5",
+    "ANTHROPIC_DEFAULT_SONNET_MODEL": "claude-sonnet-5",
+    "ANTHROPIC_DEFAULT_HAIKU_MODEL": "claude-haiku-4-5-20251001",
+    "ANTHROPIC_SMALL_FAST_MODEL": "claude-haiku-4-5-20251001"
+  },
+  "model": "opus",
+  "statusLine": {
+    "type": "command",
+    "command": "node \"C:\\Users\\spect\\.claude\\statusline.js\""
+  },
+  "effortLevel": "high",
+  "skipWorkflowUsageWarning": true,
+  "theme": "dark",
+  "switchModelsOnFlag": false
+}

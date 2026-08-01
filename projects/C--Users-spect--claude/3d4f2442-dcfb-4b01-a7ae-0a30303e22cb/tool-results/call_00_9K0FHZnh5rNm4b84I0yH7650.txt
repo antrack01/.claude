@@ -1,0 +1,252 @@
+D:\SPECT\scripts\dashboard-market-maker\venv\Lib\site-packages\websockets\uri.py:40:    password: str | None = None
+D:\SPECT\scripts\dashboard-market-maker\venv\Lib\site-packages\websockets\uri.py:88:    password = parsed.password
+D:\SPECT\scripts\dashboard-market-maker\venv\Lib\site-packages\websockets\uri.py:105:            password = urllib.parse.quote(password, safe=DELIMS)
+D:\SPECT\scripts\5dtenasdaq\venv\Lib\site-packages\websockets\uri.py:40:    password: str | None = None
+D:\SPECT\scripts\5dtenasdaq\venv\Lib\site-packages\websockets\uri.py:88:    password = parsed.password
+D:\SPECT\scripts\5dtenasdaq\venv\Lib\site-packages\websockets\uri.py:105:            password = urllib.parse.quote(password, safe=DELIMS)
+D:\SPECT\scripts\dashboard-market-maker\venv\Lib\site-packages\websockets\sync\server.py:652:        username, password = credentials
+D:\SPECT\scripts\dashboard-market-maker\venv\Lib\site-packages\websockets\sync\server.py:716:                expected_password = credentials_dict[username]
+D:\SPECT\scripts\dashboard-market-maker\venv\Lib\site-packages\websockets\sync\server.py:745:            username, password = parse_authorization_basic(authorization)
+D:\SPECT\scripts\dashboard-market-maker\venv\Lib\site-packages\websockets\proxy.py:38:    password: str | None = None
+D:\SPECT\scripts\dashboard-market-maker\venv\Lib\site-packages\websockets\proxy.py:78:    password = parsed.password
+D:\SPECT\scripts\dashboard-market-maker\venv\Lib\site-packages\websockets\proxy.py:93:            password = urllib.parse.quote(password, safe=DELIMS)
+D:\SPECT\scripts\5dtenasdaq\venv\Lib\site-packages\websockets\sync\server.py:652:        username, password = credentials
+D:\SPECT\scripts\5dtenasdaq\venv\Lib\site-packages\websockets\sync\server.py:716:                expected_password = credentials_dict[username]
+D:\SPECT\scripts\5dtenasdaq\venv\Lib\site-packages\websockets\sync\server.py:745:            username, password = parse_authorization_basic(authorization)
+D:\SPECT\scripts\5dtenasdaq\venv\Lib\site-packages\websockets\proxy.py:38:    password: str | None = None
+D:\SPECT\scripts\5dtenasdaq\venv\Lib\site-packages\websockets\proxy.py:78:    password = parsed.password
+D:\SPECT\scripts\5dtenasdaq\venv\Lib\site-packages\websockets\proxy.py:93:            password = urllib.parse.quote(password, safe=DELIMS)
+D:\SPECT\scripts\dashboard-market-maker\venv\Lib\site-packages\websockets\legacy\auth.py:22:        username, password = value
+D:\SPECT\scripts\dashboard-market-maker\venv\Lib\site-packages\websockets\legacy\auth.py:98:            username, password = parse_authorization_basic(authorization)
+D:\SPECT\scripts\dashboard-market-maker\venv\Lib\site-packages\websockets\legacy\auth.py:173:                expected_password = credentials_dict[username]
+D:\SPECT\scripts\dashboard-market-maker\venv\Lib\site-packages\websockets\headers.py:565:        username, password = user_pass.split(":", 1)
+D:\SPECT\scripts\5dtenasdaq\venv\Lib\site-packages\websockets\legacy\auth.py:22:        username, password = value
+D:\SPECT\scripts\5dtenasdaq\venv\Lib\site-packages\websockets\legacy\auth.py:98:            username, password = parse_authorization_basic(authorization)
+D:\SPECT\scripts\5dtenasdaq\venv\Lib\site-packages\websockets\legacy\auth.py:173:                expected_password = credentials_dict[username]
+D:\SPECT\scripts\5dtenasdaq\venv\Lib\site-packages\websockets\headers.py:565:        username, password = user_pass.split(":", 1)
+D:\SPECT\scripts\5dtesp500\venv\Lib\site-packages\websockets\uri.py:40:    password: str | None = None
+D:\SPECT\scripts\5dtesp500\venv\Lib\site-packages\websockets\uri.py:88:    password = parsed.password
+D:\SPECT\scripts\5dtesp500\venv\Lib\site-packages\websockets\uri.py:105:            password = urllib.parse.quote(password, safe=DELIMS)
+D:\SPECT\scripts\5dtesp500\venv\Lib\site-packages\websockets\sync\server.py:652:        username, password = credentials
+D:\SPECT\scripts\5dtesp500\venv\Lib\site-packages\websockets\sync\server.py:716:                expected_password = credentials_dict[username]
+D:\SPECT\scripts\5dtesp500\venv\Lib\site-packages\websockets\sync\server.py:745:            username, password = parse_authorization_basic(authorization)
+D:\SPECT\scripts\5dtenasdaq\venv\Lib\site-packages\websockets\asyncio\server.py:880:        username, password = credentials
+D:\SPECT\scripts\5dtenasdaq\venv\Lib\site-packages\websockets\asyncio\server.py:944:                expected_password = credentials_dict[username]
+D:\SPECT\scripts\5dtenasdaq\venv\Lib\site-packages\websockets\asyncio\server.py:973:            username, password = parse_authorization_basic(authorization)
+D:\SPECT\scripts\5dtesp500\venv\Lib\site-packages\websockets\proxy.py:38:    password: str | None = None
+D:\SPECT\scripts\5dtesp500\venv\Lib\site-packages\websockets\proxy.py:78:    password = parsed.password
+D:\SPECT\scripts\5dtesp500\venv\Lib\site-packages\websockets\proxy.py:93:            password = urllib.parse.quote(password, safe=DELIMS)
+D:\SPECT\scripts\dashboard-market-maker\venv\Lib\site-packages\websockets\asyncio\server.py:880:        username, password = credentials
+D:\SPECT\scripts\dashboard-market-maker\venv\Lib\site-packages\websockets\asyncio\server.py:944:                expected_password = credentials_dict[username]
+D:\SPECT\scripts\dashboard-market-maker\venv\Lib\site-packages\websockets\asyncio\server.py:973:            username, password = parse_authorization_basic(authorization)
+D:\SPECT\scripts\5dtesp500\venv\Lib\site-packages\websockets\legacy\auth.py:22:        username, password = value
+D:\SPECT\scripts\5dtesp500\venv\Lib\site-packages\websockets\legacy\auth.py:98:            username, password = parse_authorization_basic(authorization)
+D:\SPECT\scripts\5dtesp500\venv\Lib\site-packages\websockets\legacy\auth.py:173:                expected_password = credentials_dict[username]
+D:\SPECT\scripts\5dtesp500\venv\Lib\site-packages\websockets\headers.py:565:        username, password = user_pass.split(":", 1)
+D:\SPECT\scripts\5dtesp500\venv\Lib\site-packages\websockets\asyncio\server.py:880:        username, password = credentials
+D:\SPECT\scripts\5dtesp500\venv\Lib\site-packages\websockets\asyncio\server.py:944:                expected_password = credentials_dict[username]
+D:\SPECT\scripts\5dtesp500\venv\Lib\site-packages\websockets\asyncio\server.py:973:            username, password = parse_authorization_basic(authorization)
+D:\SPECT\scripts\5dtenasdaq\venv\Lib\site-packages\uvicorn\main.py:481:        ssl_keyfile_password=ssl_keyfile_password,
+D:\SPECT\scripts\5dtenasdaq\venv\Lib\site-packages\uvicorn\main.py:536:    ssl_keyfile_password: str | None = None,
+D:\SPECT\scripts\5dtenasdaq\venv\Lib\site-packages\uvicorn\main.py:592:        ssl_keyfile_password=ssl_keyfile_password,
+D:\SPECT\scripts\dashboard-market-maker\venv\Lib\site-packages\uvicorn\main.py:481:        ssl_keyfile_password=ssl_keyfile_password,
+D:\SPECT\scripts\dashboard-market-maker\venv\Lib\site-packages\uvicorn\main.py:536:    ssl_keyfile_password: str | None = None,
+D:\SPECT\scripts\dashboard-market-maker\venv\Lib\site-packages\uvicorn\main.py:592:        ssl_keyfile_password=ssl_keyfile_password,
+D:\SPECT\scripts\dashboard-market-maker\venv\Lib\site-packages\uvicorn\config.py:115:    get_password = (lambda: password) if password else None
+D:\SPECT\scripts\dashboard-market-maker\venv\Lib\site-packages\uvicorn\config.py:223:        ssl_keyfile_password: str | None = None,
+D:\SPECT\scripts\dashboard-market-maker\venv\Lib\site-packages\uvicorn\config.py:271:        self.ssl_keyfile_password = ssl_keyfile_password
+D:\SPECT\scripts\dashboard-market-maker\venv\Lib\site-packages\uvicorn\config.py:435:                    password=self.ssl_keyfile_password,
+D:\SPECT\scripts\dashboard-market-maker\venv\Lib\site-packages\uvicorn\config.py:451:                password=self.ssl_keyfile_password,
+D:\SPECT\scripts\5dtenasdaq\venv\Lib\site-packages\uvicorn\config.py:115:    get_password = (lambda: password) if password else None
+D:\SPECT\scripts\5dtenasdaq\venv\Lib\site-packages\uvicorn\config.py:223:        ssl_keyfile_password: str | None = None,
+D:\SPECT\scripts\5dtenasdaq\venv\Lib\site-packages\uvicorn\config.py:271:        self.ssl_keyfile_password = ssl_keyfile_password
+D:\SPECT\scripts\5dtenasdaq\venv\Lib\site-packages\uvicorn\config.py:435:                    password=self.ssl_keyfile_password,
+D:\SPECT\scripts\5dtenasdaq\venv\Lib\site-packages\uvicorn\config.py:451:                password=self.ssl_keyfile_password,
+D:\SPECT\scripts\dashboard-market-maker\venv\Lib\site-packages\urllib3\_base_connection.py:166:            key_password: str | None = None,
+D:\SPECT\scripts\5dtenasdaq\venv\Lib\site-packages\urllib3\_base_connection.py:166:            key_password: str | None = None,
+D:\SPECT\scripts\dashboard-market-maker\venv\Lib\site-packages\urllib3\util\ssl_.py:339:    key_password: str | None = ...,
+D:\SPECT\scripts\dashboard-market-maker\venv\Lib\site-packages\urllib3\util\ssl_.py:357:    key_password: str | None = ...,
+D:\SPECT\scripts\dashboard-market-maker\venv\Lib\site-packages\urllib3\util\ssl_.py:374:    key_password: str | None = None,
+D:\SPECT\scripts\5dtenasdaq\venv\Lib\site-packages\urllib3\util\ssl_.py:339:    key_password: str | None = ...,
+D:\SPECT\scripts\5dtenasdaq\venv\Lib\site-packages\urllib3\util\ssl_.py:357:    key_password: str | None = ...,
+D:\SPECT\scripts\5dtenasdaq\venv\Lib\site-packages\urllib3\util\ssl_.py:374:    key_password: str | None = None,
+D:\SPECT\scripts\dashboard-market-maker\venv\Lib\site-packages\urllib3\contrib\socks.py:116:                proxy_password=self._socks_options["password"],
+D:\SPECT\scripts\dashboard-market-maker\venv\Lib\site-packages\urllib3\contrib\socks.py:188:        password: str | None = None,
+D:\SPECT\scripts\dashboard-market-maker\venv\Lib\site-packages\urllib3\contrib\socks.py:198:                username, password = split
+D:\SPECT\scripts\dashboard-market-maker\venv\Lib\site-packages\urllib3\contrib\pyopenssl.py:483:        password: str | None = None,
+D:\SPECT\scripts\dashboard-market-maker\venv\Lib\site-packages\urllib3\contrib\pyopenssl.py:489:                    password = password.encode("utf-8")  # type: ignore[assignment]
+D:\SPECT\scripts\5dtenasdaq\venv\Lib\site-packages\urllib3\contrib\socks.py:116:                proxy_password=self._socks_options["password"],
+D:\SPECT\scripts\5dtenasdaq\venv\Lib\site-packages\urllib3\contrib\socks.py:188:        password: str | None = None,
+D:\SPECT\scripts\5dtenasdaq\venv\Lib\site-packages\urllib3\contrib\socks.py:198:                username, password = split
+D:\SPECT\scripts\5dtenasdaq\venv\Lib\site-packages\urllib3\contrib\pyopenssl.py:483:        password: str | None = None,
+D:\SPECT\scripts\5dtenasdaq\venv\Lib\site-packages\urllib3\contrib\pyopenssl.py:489:                    password = password.encode("utf-8")  # type: ignore[assignment]
+D:\SPECT\scripts\dashboard-market-maker\venv\Lib\site-packages\urllib3\contrib\emscripten\connection.py:208:        key_password: str | None = None,
+D:\SPECT\scripts\dashboard-market-maker\venv\Lib\site-packages\urllib3\contrib\emscripten\connection.py:224:        self.key_password = key_password
+D:\SPECT\scripts\dashboard-market-maker\venv\Lib\site-packages\urllib3\contrib\emscripten\connection.py:247:        key_password: str | None = None,
+D:\SPECT\scripts\dashboard-market-maker\venv\Lib\site-packages\urllib3\connectionpool.py:1007:        key_password: str | None = None,
+D:\SPECT\scripts\dashboard-market-maker\venv\Lib\site-packages\urllib3\connectionpool.py:1033:        self.key_password = key_password
+D:\SPECT\scripts\dashboard-market-maker\venv\Lib\site-packages\urllib3\connectionpool.py:1086:            key_password=self.key_password,
+D:\SPECT\scripts\dashboard-market-maker\venv\Lib\site-packages\urllib3\connection.py:647:        key_password: str | None = None,
+D:\SPECT\scripts\dashboard-market-maker\venv\Lib\site-packages\urllib3\connection.py:662:        self.key_password = key_password
+D:\SPECT\scripts\dashboard-market-maker\venv\Lib\site-packages\urllib3\connection.py:688:        key_password: str | None = None,
+D:\SPECT\scripts\dashboard-market-maker\venv\Lib\site-packages\urllib3\connection.py:717:        self.key_password = key_password
+D:\SPECT\scripts\dashboard-market-maker\venv\Lib\site-packages\urllib3\connection.py:807:                key_password=self.key_password,
+D:\SPECT\scripts\dashboard-market-maker\venv\Lib\site-packages\urllib3\connection.py:884:            key_password=None,
+D:\SPECT\scripts\dashboard-market-maker\venv\Lib\site-packages\urllib3\connection.py:979:        key_password=key_password,
+D:\SPECT\scripts\5dtenasdaq\venv\Lib\site-packages\urllib3\contrib\emscripten\connection.py:208:        key_password: str | None = None,
+D:\SPECT\scripts\5dtenasdaq\venv\Lib\site-packages\urllib3\contrib\emscripten\connection.py:224:        self.key_password = key_password
+D:\SPECT\scripts\5dtenasdaq\venv\Lib\site-packages\urllib3\contrib\emscripten\connection.py:247:        key_password: str | None = None,
+D:\SPECT\scripts\5dtesp500\venv\Lib\site-packages\uvicorn\main.py:481:        ssl_keyfile_password=ssl_keyfile_password,
+D:\SPECT\scripts\5dtesp500\venv\Lib\site-packages\uvicorn\main.py:536:    ssl_keyfile_password: str | None = None,
+D:\SPECT\scripts\5dtesp500\venv\Lib\site-packages\uvicorn\main.py:592:        ssl_keyfile_password=ssl_keyfile_password,
+D:\SPECT\scripts\5dtesp500\venv\Lib\site-packages\uvicorn\config.py:115:    get_password = (lambda: password) if password else None
+D:\SPECT\scripts\5dtesp500\venv\Lib\site-packages\uvicorn\config.py:223:        ssl_keyfile_password: str | None = None,
+D:\SPECT\scripts\5dtesp500\venv\Lib\site-packages\uvicorn\config.py:271:        self.ssl_keyfile_password = ssl_keyfile_password
+D:\SPECT\scripts\5dtesp500\venv\Lib\site-packages\uvicorn\config.py:435:                    password=self.ssl_keyfile_password,
+D:\SPECT\scripts\5dtesp500\venv\Lib\site-packages\uvicorn\config.py:451:                password=self.ssl_keyfile_password,
+D:\SPECT\scripts\5dtesp500\venv\Lib\site-packages\urllib3\_base_connection.py:166:            key_password: str | None = None,
+D:\SPECT\scripts\5dtenasdaq\venv\Lib\site-packages\urllib3\connectionpool.py:1007:        key_password: str | None = None,
+D:\SPECT\scripts\5dtenasdaq\venv\Lib\site-packages\urllib3\connectionpool.py:1033:        self.key_password = key_password
+D:\SPECT\scripts\5dtenasdaq\venv\Lib\site-packages\urllib3\connectionpool.py:1086:            key_password=self.key_password,
+D:\SPECT\scripts\5dtenasdaq\venv\Lib\site-packages\urllib3\connection.py:647:        key_password: str | None = None,
+D:\SPECT\scripts\5dtenasdaq\venv\Lib\site-packages\urllib3\connection.py:662:        self.key_password = key_password
+D:\SPECT\scripts\5dtenasdaq\venv\Lib\site-packages\urllib3\connection.py:688:        key_password: str | None = None,
+D:\SPECT\scripts\5dtenasdaq\venv\Lib\site-packages\urllib3\connection.py:717:        self.key_password = key_password
+D:\SPECT\scripts\5dtenasdaq\venv\Lib\site-packages\urllib3\connection.py:807:                key_password=self.key_password,
+D:\SPECT\scripts\5dtenasdaq\venv\Lib\site-packages\urllib3\connection.py:884:            key_password=None,
+D:\SPECT\scripts\5dtenasdaq\venv\Lib\site-packages\urllib3\connection.py:979:        key_password=key_password,
+D:\SPECT\scripts\5dtesp500\venv\Lib\site-packages\urllib3\util\ssl_.py:339:    key_password: str | None = ...,
+D:\SPECT\scripts\5dtesp500\venv\Lib\site-packages\urllib3\util\ssl_.py:357:    key_password: str | None = ...,
+D:\SPECT\scripts\5dtesp500\venv\Lib\site-packages\urllib3\util\ssl_.py:374:    key_password: str | None = None,
+D:\SPECT\scripts\5dtesp500\venv\Lib\site-packages\urllib3\contrib\socks.py:116:                proxy_password=self._socks_options["password"],
+D:\SPECT\scripts\5dtesp500\venv\Lib\site-packages\urllib3\contrib\socks.py:188:        password: str | None = None,
+D:\SPECT\scripts\5dtesp500\venv\Lib\site-packages\urllib3\contrib\socks.py:198:                username, password = split
+D:\SPECT\scripts\5dtesp500\venv\Lib\site-packages\urllib3\contrib\pyopenssl.py:483:        password: str | None = None,
+D:\SPECT\scripts\5dtesp500\venv\Lib\site-packages\urllib3\contrib\pyopenssl.py:489:                    password = password.encode("utf-8")  # type: ignore[assignment]
+D:\SPECT\scripts\5dtesp500\venv\Lib\site-packages\urllib3\contrib\emscripten\connection.py:208:        key_password: str | None = None,
+D:\SPECT\scripts\5dtesp500\venv\Lib\site-packages\urllib3\contrib\emscripten\connection.py:224:        self.key_password = key_password
+D:\SPECT\scripts\5dtesp500\venv\Lib\site-packages\urllib3\contrib\emscripten\connection.py:247:        key_password: str | None = None,
+D:\SPECT\scripts\5dtesp500\venv\Lib\site-packages\urllib3\connectionpool.py:1007:        key_password: str | None = None,
+D:\SPECT\scripts\5dtesp500\venv\Lib\site-packages\urllib3\connectionpool.py:1033:        self.key_password = key_password
+D:\SPECT\scripts\5dtesp500\venv\Lib\site-packages\urllib3\connectionpool.py:1086:            key_password=self.key_password,
+D:\SPECT\scripts\5dtesp500\venv\Lib\site-packages\urllib3\connection.py:647:        key_password: str | None = None,
+D:\SPECT\scripts\5dtesp500\venv\Lib\site-packages\urllib3\connection.py:662:        self.key_password = key_password
+D:\SPECT\scripts\5dtesp500\venv\Lib\site-packages\urllib3\connection.py:688:        key_password: str | None = None,
+D:\SPECT\scripts\5dtesp500\venv\Lib\site-packages\urllib3\connection.py:717:        self.key_password = key_password
+D:\SPECT\scripts\5dtesp500\venv\Lib\site-packages\urllib3\connection.py:807:                key_password=self.key_password,
+D:\SPECT\scripts\5dtesp500\venv\Lib\site-packages\urllib3\connection.py:884:            key_password=None,
+D:\SPECT\scripts\5dtesp500\venv\Lib\site-packages\urllib3\connection.py:979:        key_password=key_password,
+D:\SPECT\scripts\dashboard-market-maker\apicme2.py:26:PERFIL_CHROME = os.path.join(os.getcwd(), "perfil_barchart")
+D:\SPECT\scripts\dashboard-market-maker\apicme2.py:31:# Carrega credenciais do secrets.toml (mesmo arquivo do dashboard)
+D:\SPECT\scripts\dashboard-market-maker\apicme2.py:32:def carregar_credenciais():
+D:\SPECT\scripts\dashboard-market-maker\apicme2.py:35:        print("   Crie .streamlit/secrets.toml com [barchart] usuario / senha")
+D:\SPECT\scripts\dashboard-market-maker\apicme2.py:40:        bc = cfg.get("barchart", {})
+D:\SPECT\scripts\dashboard-market-maker\apicme2.py:41:        usuario = bc.get("usuario", "").strip()
+D:\SPECT\scripts\dashboard-market-maker\apicme2.py:42:        senha   = bc.get("senha",   "").strip()
+D:\SPECT\scripts\dashboard-market-maker\apicme2.py:43:        if not usuario or not senha:
+D:\SPECT\scripts\dashboard-market-maker\apicme2.py:44:            print("❌ [barchart].usuario ou [barchart].senha vazios em secrets.toml")
+D:\SPECT\scripts\dashboard-market-maker\apicme2.py:46:        return usuario, senha
+D:\SPECT\scripts\dashboard-market-maker\apicme2.py:51:USUARIO, SENHA = carregar_credenciais()
+D:\SPECT\scripts\dashboard-market-maker\apicme2.py:138:        driver.get("https://www.barchart.com/login")
+D:\SPECT\scripts\dashboard-market-maker\apicme2.py:153:            email_field.send_keys(USUARIO)
+D:\SPECT\scripts\dashboard-market-maker\apicme2.py:154:            driver.find_element(By.NAME, "password").send_keys(SENHA)
+D:\SPECT\scripts\dashboard-market-maker\apicme2.py:201:                sessao.headers.update({'Referer': f'https://www.barchart.com/futures/quotes/{simbolo_atual}/options'})
+D:\SPECT\scripts\dashboard-market-maker\apicme2.py:204:                    url = (f"https://www.barchart.com/proxies/core-api/v1/quotes/get"
+D:\SPECT\scripts\dashboard-etf\venv\Lib\site-packages\websockets\uri.py:40:    password: str | None = None
+D:\SPECT\scripts\dashboard-etf\venv\Lib\site-packages\websockets\uri.py:88:    password = parsed.password
+D:\SPECT\scripts\dashboard-etf\venv\Lib\site-packages\websockets\uri.py:105:            password = urllib.parse.quote(password, safe=DELIMS)
+D:\SPECT\scripts\dashboard-etf\venv\Lib\site-packages\websockets\sync\server.py:652:        username, password = credentials
+D:\SPECT\scripts\dashboard-etf\venv\Lib\site-packages\websockets\sync\server.py:716:                expected_password = credentials_dict[username]
+D:\SPECT\scripts\dashboard-etf\venv\Lib\site-packages\websockets\sync\server.py:745:            username, password = parse_authorization_basic(authorization)
+D:\SPECT\scripts\dashboard-etf\venv\Lib\site-packages\websockets\proxy.py:38:    password: str | None = None
+D:\SPECT\scripts\dashboard-etf\venv\Lib\site-packages\websockets\proxy.py:78:    password = parsed.password
+D:\SPECT\scripts\dashboard-etf\venv\Lib\site-packages\websockets\proxy.py:93:            password = urllib.parse.quote(password, safe=DELIMS)
+D:\SPECT\scripts\dashboard-etf\venv\Lib\site-packages\websockets\legacy\auth.py:22:        username, password = value
+D:\SPECT\scripts\dashboard-etf\venv\Lib\site-packages\websockets\legacy\auth.py:98:            username, password = parse_authorization_basic(authorization)
+D:\SPECT\scripts\dashboard-etf\venv\Lib\site-packages\websockets\legacy\auth.py:173:                expected_password = credentials_dict[username]
+D:\SPECT\scripts\dashboard-etf\venv\Lib\site-packages\websockets\headers.py:565:        username, password = user_pass.split(":", 1)
+D:\SPECT\scripts\dashboard-etf\venv\Lib\site-packages\websockets\asyncio\server.py:880:        username, password = credentials
+D:\SPECT\scripts\dashboard-etf\venv\Lib\site-packages\websockets\asyncio\server.py:944:                expected_password = credentials_dict[username]
+D:\SPECT\scripts\dashboard-etf\venv\Lib\site-packages\websockets\asyncio\server.py:973:            username, password = parse_authorization_basic(authorization)
+D:\SPECT\scripts\5dtenasdaq\venv\Lib\site-packages\streamlit\runtime\connection_factory.py:348:        password = "xxx"
+D:\SPECT\scripts\5dtenasdaq\venv\Lib\site-packages\streamlit\runtime\connection_factory.py:373:        password = "xxx"
+D:\SPECT\scripts\5dtenasdaq\venv\Lib\site-packages\streamlit\runtime\connection_factory.py:380:        password = "yyy"
+D:\SPECT\scripts\dashboard-market-maker\venv\Lib\site-packages\streamlit\runtime\connection_factory.py:348:        password = "xxx"
+D:\SPECT\scripts\dashboard-market-maker\venv\Lib\site-packages\streamlit\runtime\connection_factory.py:373:        password = "xxx"
+D:\SPECT\scripts\dashboard-market-maker\venv\Lib\site-packages\streamlit\runtime\connection_factory.py:380:        password = "yyy"
+D:\SPECT\scripts\5dtesp500\venv\Lib\site-packages\streamlit\runtime\connection_factory.py:348:        password = "xxx"
+D:\SPECT\scripts\5dtesp500\venv\Lib\site-packages\streamlit\runtime\connection_factory.py:373:        password = "xxx"
+D:\SPECT\scripts\5dtesp500\venv\Lib\site-packages\streamlit\runtime\connection_factory.py:380:        password = "yyy"
+D:\SPECT\scripts\dashboard-etf\venv\Lib\site-packages\uvicorn\main.py:481:        ssl_keyfile_password=ssl_keyfile_password,
+D:\SPECT\scripts\dashboard-etf\venv\Lib\site-packages\uvicorn\main.py:536:    ssl_keyfile_password: str | None = None,
+D:\SPECT\scripts\dashboard-etf\venv\Lib\site-packages\uvicorn\main.py:592:        ssl_keyfile_password=ssl_keyfile_password,
+D:\SPECT\scripts\dashboard-etf\venv\Lib\site-packages\uvicorn\config.py:115:    get_password = (lambda: password) if password else None
+D:\SPECT\scripts\dashboard-etf\venv\Lib\site-packages\uvicorn\config.py:223:        ssl_keyfile_password: str | None = None,
+D:\SPECT\scripts\dashboard-etf\venv\Lib\site-packages\uvicorn\config.py:271:        self.ssl_keyfile_password = ssl_keyfile_password
+D:\SPECT\scripts\dashboard-etf\venv\Lib\site-packages\uvicorn\config.py:435:                    password=self.ssl_keyfile_password,
+D:\SPECT\scripts\dashboard-etf\venv\Lib\site-packages\uvicorn\config.py:451:                password=self.ssl_keyfile_password,
+D:\SPECT\scripts\dashboard-etf\venv\Lib\site-packages\urllib3\_base_connection.py:166:            key_password: str | None = None,
+D:\SPECT\scripts\dashboard-etf\venv\Lib\site-packages\urllib3\util\ssl_.py:339:    key_password: str | None = ...,
+D:\SPECT\scripts\dashboard-etf\venv\Lib\site-packages\urllib3\util\ssl_.py:357:    key_password: str | None = ...,
+D:\SPECT\scripts\dashboard-etf\venv\Lib\site-packages\urllib3\util\ssl_.py:374:    key_password: str | None = None,
+D:\SPECT\scripts\dashboard-etf\venv\Lib\site-packages\urllib3\contrib\socks.py:116:                proxy_password=self._socks_options["password"],
+D:\SPECT\scripts\dashboard-etf\venv\Lib\site-packages\urllib3\contrib\socks.py:188:        password: str | None = None,
+D:\SPECT\scripts\dashboard-etf\venv\Lib\site-packages\urllib3\contrib\socks.py:198:                username, password = split
+D:\SPECT\scripts\dashboard-etf\venv\Lib\site-packages\urllib3\contrib\pyopenssl.py:483:        password: str | None = None,
+D:\SPECT\scripts\dashboard-etf\venv\Lib\site-packages\urllib3\contrib\pyopenssl.py:489:                    password = password.encode("utf-8")  # type: ignore[assignment]
+D:\SPECT\scripts\dashboard-etf\venv\Lib\site-packages\urllib3\contrib\emscripten\connection.py:208:        key_password: str | None = None,
+D:\SPECT\scripts\dashboard-etf\venv\Lib\site-packages\urllib3\contrib\emscripten\connection.py:224:        self.key_password = key_password
+D:\SPECT\scripts\dashboard-etf\venv\Lib\site-packages\urllib3\contrib\emscripten\connection.py:247:        key_password: str | None = None,
+D:\SPECT\scripts\dashboard-etf\venv\Lib\site-packages\urllib3\connectionpool.py:1007:        key_password: str | None = None,
+D:\SPECT\scripts\dashboard-etf\venv\Lib\site-packages\urllib3\connectionpool.py:1033:        self.key_password = key_password
+D:\SPECT\scripts\dashboard-etf\venv\Lib\site-packages\urllib3\connectionpool.py:1086:            key_password=self.key_password,
+D:\SPECT\scripts\dashboard-etf\venv\Lib\site-packages\urllib3\connection.py:647:        key_password: str | None = None,
+D:\SPECT\scripts\dashboard-etf\venv\Lib\site-packages\urllib3\connection.py:662:        self.key_password = key_password
+D:\SPECT\scripts\dashboard-etf\venv\Lib\site-packages\urllib3\connection.py:688:        key_password: str | None = None,
+D:\SPECT\scripts\dashboard-etf\venv\Lib\site-packages\urllib3\connection.py:717:        self.key_password = key_password
+D:\SPECT\scripts\dashboard-etf\venv\Lib\site-packages\urllib3\connection.py:807:                key_password=self.key_password,
+D:\SPECT\scripts\dashboard-etf\venv\Lib\site-packages\urllib3\connection.py:884:            key_password=None,
+D:\SPECT\scripts\dashboard-etf\venv\Lib\site-packages\urllib3\connection.py:979:        key_password=key_password,
+D:\SPECT\scripts\5dtesp500\venv\Lib\site-packages\streamlit\elements\widgets\text_widgets.py:97:        type: Literal["default", "password"] = "default",
+D:\SPECT\scripts\5dtesp500\venv\Lib\site-packages\streamlit\elements\widgets\text_widgets.py:120:        type: Literal["default", "password"] = "default",
+D:\SPECT\scripts\5dtesp500\venv\Lib\site-packages\streamlit\elements\widgets\text_widgets.py:143:        type: Literal["default", "password"] = "default",
+D:\SPECT\scripts\5dtesp500\venv\Lib\site-packages\streamlit\elements\widgets\text_widgets.py:431:            autocomplete = "new-password" if type == "password" else ""
+D:\SPECT\scripts\5dtenasdaq\venv\Lib\site-packages\streamlit\elements\widgets\text_widgets.py:97:        type: Literal["default", "password"] = "default",
+D:\SPECT\scripts\5dtenasdaq\venv\Lib\site-packages\streamlit\elements\widgets\text_widgets.py:120:        type: Literal["default", "password"] = "default",
+D:\SPECT\scripts\5dtenasdaq\venv\Lib\site-packages\streamlit\elements\widgets\text_widgets.py:143:        type: Literal["default", "password"] = "default",
+D:\SPECT\scripts\5dtenasdaq\venv\Lib\site-packages\streamlit\elements\widgets\text_widgets.py:431:            autocomplete = "new-password" if type == "password" else ""
+D:\SPECT\scripts\dashboard-market-maker\venv\Lib\site-packages\streamlit\elements\widgets\text_widgets.py:97:        type: Literal["default", "password"] = "default",
+D:\SPECT\scripts\dashboard-market-maker\venv\Lib\site-packages\streamlit\elements\widgets\text_widgets.py:120:        type: Literal["default", "password"] = "default",
+D:\SPECT\scripts\dashboard-market-maker\venv\Lib\site-packages\streamlit\elements\widgets\text_widgets.py:143:        type: Literal["default", "password"] = "default",
+D:\SPECT\scripts\dashboard-market-maker\venv\Lib\site-packages\streamlit\elements\widgets\text_widgets.py:431:            autocomplete = "new-password" if type == "password" else ""
+D:\SPECT\scripts\5dtesp500\venv\Lib\site-packages\streamlit\elements\lib\column_types.py:165:class BarChartColumnConfig(TypedDict):
+D:\SPECT\scripts\5dtesp500\venv\Lib\site-packages\streamlit\elements\lib\column_types.py:347:        | BarChartColumnConfig
+D:\SPECT\scripts\5dtesp500\venv\Lib\site-packages\streamlit\elements\lib\column_types.py:1248:@gather_metrics("column_config.BarChartColumn")
+D:\SPECT\scripts\5dtesp500\venv\Lib\site-packages\streamlit\elements\lib\column_types.py:1249:def BarChartColumn(
+D:\SPECT\scripts\5dtesp500\venv\Lib\site-packages\streamlit\elements\lib\column_types.py:1342:                "sales": st.column_config.BarChartColumn(
+D:\SPECT\scripts\5dtesp500\venv\Lib\site-packages\streamlit\elements\lib\column_types.py:1353:        https://doc-barchart-column.streamlit.app/
+D:\SPECT\scripts\5dtesp500\venv\Lib\site-packages\streamlit\elements\lib\column_types.py:1365:        type_config=BarChartColumnConfig(
+D:\SPECT\scripts\5dtenasdaq\venv\Lib\site-packages\streamlit\elements\lib\column_types.py:165:class BarChartColumnConfig(TypedDict):
+D:\SPECT\scripts\5dtenasdaq\venv\Lib\site-packages\streamlit\elements\lib\column_types.py:347:        | BarChartColumnConfig
+D:\SPECT\scripts\5dtenasdaq\venv\Lib\site-packages\streamlit\elements\lib\column_types.py:1248:@gather_metrics("column_config.BarChartColumn")
+D:\SPECT\scripts\5dtenasdaq\venv\Lib\site-packages\streamlit\elements\lib\column_types.py:1249:def BarChartColumn(
+D:\SPECT\scripts\5dtenasdaq\venv\Lib\site-packages\streamlit\elements\lib\column_types.py:1342:                "sales": st.column_config.BarChartColumn(
+D:\SPECT\scripts\5dtenasdaq\venv\Lib\site-packages\streamlit\elements\lib\column_types.py:1353:        https://doc-barchart-column.streamlit.app/
+D:\SPECT\scripts\5dtenasdaq\venv\Lib\site-packages\streamlit\elements\lib\column_types.py:1365:        type_config=BarChartColumnConfig(
+D:\SPECT\scripts\5dtesp500\venv\Lib\site-packages\streamlit\connections\sql_connection.py:136:    >>> password = "xxx"
+D:\SPECT\scripts\5dtesp500\venv\Lib\site-packages\streamlit\connections\sql_connection.py:208:                password=conn_params.get("password"),
+D:\SPECT\scripts\5dtesp500\venv\Lib\site-packages\streamlit\connections\snowflake_connection.py:497:        password = "xxx"
+D:\SPECT\scripts\5dtesp500\venv\Lib\site-packages\streamlit\connections\snowflake_connection.py:566:        password = "xxx"
+D:\SPECT\scripts\5dtenasdaq\venv\Lib\site-packages\streamlit\connections\sql_connection.py:136:    >>> password = "xxx"
+D:\SPECT\scripts\5dtenasdaq\venv\Lib\site-packages\streamlit\connections\sql_connection.py:208:                password=conn_params.get("password"),
+D:\SPECT\scripts\5dtenasdaq\venv\Lib\site-packages\streamlit\connections\snowflake_connection.py:497:        password = "xxx"
+D:\SPECT\scripts\5dtenasdaq\venv\Lib\site-packages\streamlit\connections\snowflake_connection.py:566:        password = "xxx"
+D:\SPECT\scripts\dashboard-market-maker\venv\Lib\site-packages\streamlit\elements\lib\column_types.py:165:class BarChartColumnConfig(TypedDict):
+D:\SPECT\scripts\dashboard-market-maker\venv\Lib\site-packages\streamlit\elements\lib\column_types.py:347:        | BarChartColumnConfig
+D:\SPECT\scripts\dashboard-market-maker\venv\Lib\site-packages\streamlit\elements\lib\column_types.py:1248:@gather_metrics("column_config.BarChartColumn")
+D:\SPECT\scripts\dashboard-market-maker\venv\Lib\site-packages\streamlit\elements\lib\column_types.py:1249:def BarChartColumn(
+D:\SPECT\scripts\dashboard-market-maker\venv\Lib\site-packages\streamlit\elements\lib\column_types.py:1342:                "sales": st.column_config.BarChartColumn(
+D:\SPECT\scripts\dashboard-market-maker\venv\Lib\site-packages\streamlit\elements\lib\column_types.py:1353:        https://doc-barchart-column.streamlit.app/
+D:\SPECT\scripts\dashboard-market-maker\venv\Lib\site-packages\streamlit\elements\lib\column_types.py:1365:        type_config=BarChartColumnConfig(
+
+[Showing results with pagination = limit: 250]

@@ -1,0 +1,236 @@
+#!/usr/bin/env python3
+"""
+regressao_por_campo.py — P1 do plano glowing-petting-milner.
+
+Regressao por-campo deterministica sobre o _paired.jsonl produzido por
+pair_captures.py. Para cada (ticker, field):
+
+  1. descarta pares degenerados (|o|<eps OU |n|<eps)
+  2. ganho s_f  = Theil-Sen slope de o em n (sem intercepto, robusto a outliers)
+  3. sign-agreement % sp  +  Spearman(o,n)
+  4. classificacao:
+       aligned    : sp>=0.80 AND spearman>0.7  -> keep s_f
+       flipped    : sp<=0.20 AND spearman>0.7  -> s_f = -s_f (negate)
+       structural : 0.20<sp<0.80 OU spearman<0.5 -> sem ganho; precisa fix de formula
+  5. holdout (35% final do dia, nunca visto): aceita tabela se
+       Delta_hold = median(|o_hold/k| - |n_hold|) < 0.20 * median(|o_cal|)
+     campo que falha -> demovido a structural.
+
+Output:
+  tools/calibration_<date>.json  (tabela por ticker/campo)
+  tools/_regression_report.json   (detalhe: sp, spearman, gain, n, n_cal, n_hold)
+
+Read-only. Nao toca no servidor.
+
+USO:
+    python tools/regressao_por_campo.py 2026-07-24
+"""
+from __future__ import annotations
+import argparse
+import json
+from collections import defaultdict
+from pathlib import Path
+
+import numpy as np
+from scipy.stats import theilslopes, spearmanr, ks_2samp
+
+TOOLS = Path(r"D:\SPECT\RTI-Local\novo-servidor\tools")
+PAIR_FILE = TOOLS / "_paired.jsonl"
+
+# limiares de classificacao
+ALIGNED_SP = 0.80
+FLIPPED_SP = 0.20
+ALIGNED_SPEAR = 0.70
+HOLD_DELTA_FRAC = 0.20
+
+
+def load_pairs(date: str):
+    """Agrupa pares por (ticker, field, set) -> arrays (o, n)."""
+    groups = defaultdict(lambda: {"cal": ([], []), "hold": ([], [])})
+    with open(PAIR_FILE, "r", encoding="utf-8") as fh:
+        for line in fh:
+            r = json.loads(line)
+            if r["date"] != date:
+                continue
+            key = (r["ticker"], r["field"])
+            o, n = float(r["orig"]), float(r["nosso"])
+            oarr, narr = groups[key][r["set"]]
+            oarr.append(o)
+            narr.append(n)
+    # converter para arrays
+    out = {}
+    for key, sets in groups.items():
+        out[key] = {
+            "cal": (np.array(sets["cal"][0]), np.array(sets["cal"][1])),
+            "hold": (np.array(sets["hold"][0]), np.array(sets["hold"][1])),
+        }
+    return out
+
+
+def analyze_field(o_cal, n_cal, o_hold=None, n_hold=None):
+    """o = orig, n = nosso. Retorna dict."""
+    eps = 1e-3
+    def degenerate(o, n):
+        keep = (np.abs(o) > eps) & (np.abs(n) > eps)
+        return o[keep], n[keep]
+    o_c, n_c = degenerate(o_cal, n_cal)
+    res = {"n_cal": int(len(o_c))}
+    if len(o_c) < 10:
+        return {"n_cal": int(len(o_c)), "sign_class": "insufficient", "gain": 1.0,
+                "negate": False, "sp": None, "spearman": None}
+
+    # sign-agreement
+    sp = float(np.mean(np.sign(o_c) == np.sign(n_c)))
+    # spearman (raca), e os ratios por-snapshot
+    sr = spearmanr(o_c, n_c)
+    spearman = float(sr.correlation) if sr.correlation == sr.correlation else float("nan")
+    # ---- Ganho por mediana do ratio (robusto) ----
+    # Se a relacao for multiplicativa pura (o = k*n), todos os ratios o/n
+    # convergem para k. Testamos multiplicatividade via variabilidade:
+    # var = IQR(ratios) / |median(ratios)|. Baixa => escala escalar basta.
+    with np.errstate(divide="ignore", invalid="ignore"):
+        ratios = np.where(n_c != 0, o_c / n_c, np.nan)
+    ratios = ratios[np.isfinite(ratios)]
+    if len(ratios) > 0:
+        med_ratio = float(np.median(ratios))
+        q1, q3 = np.percentile(ratios, [25, 75])
+        var = float((q3 - q1) / max(abs(med_ratio), 1e-6))
+    else:
+        med_ratio = 0.0
+        var = float("inf")
+    # fallback theil-sen (mantido p/ referencia), mas NAO usado como ganho primario
+    try:
+        ts = theilslopes(o_c, n_c)
+        theilsen_slope = float(ts.slope)
+    except Exception:
+        theilsen_slope = med_ratio
+
+    res["sp"] = sp
+    res["spearman"] = spearman
+    res["median_ratio"] = med_ratio
+    res["ratio_iqr_var"] = var
+    res["median_abs_ratio"] = float(np.median(np.abs(ratios))) if len(ratios) else 0.0
+    res["theilsen_slope"] = theilsen_slope
+
+    # ---- Classificacao ----
+    # 1) multiplicatividade: var baixa => relacao eh o = k*n => ganho escalar resolve.
+    MULTIPLICATIVE_VAR_MAX = 2.0   # IQR < 2x mediana => consideramos multiplicativo
+    is_multiplicative = (var < MULTIPLICATIVE_VAR_MAX) and (abs(med_ratio) > 1e-4)
+
+    if not is_multiplicative:
+        # relacao nao-multiplicativa: scale escalar NAO resolve -> structural
+        sign_class = "structural"
+        gain, negate = 1.0, False
+    else:
+        # multiplicativo: ganho = mediana do ratio, sinal decide.aligned/flipped
+        if sp >= ALIGNED_SP:
+            sign_class = "aligned"
+            gain, negate = abs(med_ratio), False
+        elif sp <= FLIPPED_SP:
+            sign_class = "flipped"
+            gain, negate = abs(med_ratio), True
+        else:
+            # multiplicativo mas sinais mistos (zero-cross difere) -> structural
+            sign_class = "structural"
+            gain, negate = 1.0, False
+
+    res["sign_class"] = sign_class
+    res["gain"] = gain
+    res["negate"] = negate
+
+    # holdout (se houver) — teste anti-overfit robusto a ruído de spot.
+    # Métrica: a mediana do ratio no hold deve convergir para a mesma
+    # mediana do cal (generaliza). Implementado como desvio relativo
+    # entre |med_ratio_hold| e |med_ratio_cal|. Não usa erro absoluto
+    # (que é distorcido por Δspot intrínseco ao pareamento).
+    if o_hold is not None and len(o_hold) > 10:
+        o_h, n_h = degenerate(o_hold, n_hold)
+        res["n_hold"] = int(len(o_h))
+        if len(o_h) > 5 and sign_class not in ("structural", "insufficient"):
+            with np.errstate(divide="ignore", invalid="ignore"):
+                r_h = np.where(n_h != 0, o_h / n_h, np.nan)
+            r_h = r_h[np.isfinite(r_h)]
+            if len(r_h) > 5:
+                med_h = float(np.median(r_h))
+                q1h, q3h = np.percentile(r_h, [25, 75])
+                var_h = float((q3h - q1h) / max(abs(med_h), 1e-6))
+                # desvio relativo entre mediana cal e hold
+                rel_dev = float(abs(abs(med_h) - abs(med_ratio))
+                                / max(abs(med_ratio), 1e-6))
+                # sign-agreement do ratio (deve estar no mesmo quadrante ±)
+                # ja implicito na mediana. Teste adicional: var_h < MULTIPL.
+                res["hold_med_ratio"] = med_h
+                res["hold_var"] = var_h
+                res["hold_rel_dev"] = rel_dev
+                res["hold_delta"] = rel_dev
+                # ganho generaliza se: rel_dev baixo E var_h baixo
+                if rel_dev < HOLD_DELTA_FRAC and var_h < 2.0:
+                    res["hold_rejected"] = False
+                else:
+                    res["hold_rejected"] = True
+                    res["sign_class"] = "structural"
+                    res["gain"] = 1.0
+                    res["negate"] = False
+            else:
+                res["hold_delta"] = None
+                res["hold_rejected"] = False
+        else:
+            res["hold_delta"] = None
+            res["hold_rejected"] = False
+    return res
+
+
+def main(argv=None):
+    ap = argparse.ArgumentParser()
+    ap.add_argument("date", help="YYYY-MM-DD")
+    args = ap.parse_args(argv)
+
+    groups = load_pairs(args.date)
+    if not groups:
+        print(f"sem pares para {args.date} em {PAIR_FILE}")
+        return
+
+    print(f"\n=== Regressao por-campo — {args.date} ===\n")
+    print(f"{'campo':18s} {'n_cal':6s} {'sign_class':11s} {'sp':6s} {'spear':6s} {'med_ratio':11s} {'var':6s} {'gain':11s} {'neg':4s} {'hold_d':7s}")
+    print("-" * 92)
+
+    table = {"QQQ": {}, "NQ_NDX": {}}
+    report = {"date": args.date, "fields": {}}
+    for (ticker, field), sets in sorted(groups.items()):
+        o_c, n_c = sets["cal"]
+        o_h, n_h = sets["hold"]
+        res = analyze_field(o_c, n_c, o_h, n_h)
+        report["fields"][f"{ticker}|{field}"] = res
+        sp_str = f"{res['sp']:.2f}" if res.get("sp") is not None else "—"
+        sp_str2 = f"{res['spearman']:+.2f}" if res.get("spearman") == res.get("spearman") else "—"
+        mr = f"{res.get('median_ratio'):+.3f}" if res.get("median_ratio") is not None else "—"
+        vr = f"{res.get('ratio_iqr_var'):.2f}" if res.get('ratio_iqr_var')==res.get('ratio_iqr_var') and res.get('ratio_iqr_var') is not None else "—"
+        gain_str = f"{res['gain']:.5f}" if res['sign_class'] not in ("structural","insufficient") else "—"
+        hd = f"{res.get('hold_delta'):.2f}" if res.get("hold_delta") is not None else "—"
+        print(f"{field:18s} {res['n_cal']:6d} {res['sign_class']:11s} {sp_str:6s} {sp_str2:6s} "
+              f"{mr:11s} {vr:6s} {gain_str:11s} {str(res['negate']):4s} {hd:7s}")
+        # popular tabela de calibracao
+        table[ticker][field] = {
+            "gain": float(res["gain"]),
+            "negate": bool(res["negate"]),
+            "sign_class": res["sign_class"],
+            "sp": res.get("sp"),
+            "spearman": res.get("spearman"),
+            "n_cal": res["n_cal"],
+            "n_hold": res.get("n_hold"),
+            "hold_delta": res.get("hold_delta"),
+            "hold_rejected": res.get("hold_rejected", False),
+        }
+
+    out_cal = TOOLS / f"calibration_{args.date}.json"
+    with open(out_cal, "w", encoding="utf-8") as fh:
+        json.dump({"date": args.date, "version": "draft", "table": table}, fh, indent=2)
+    out_rep = TOOLS / "_regression_report.json"
+    with open(out_rep, "w", encoding="utf-8") as fh:
+        json.dump(report, fh, indent=2)
+    print(f"\nTabela -> {out_cal}")
+    print(f"Relato  -> {out_rep}")
+
+
+if __name__ == "__main__":
+    main()

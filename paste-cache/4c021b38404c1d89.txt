@@ -1,0 +1,80 @@
+Os dois itens têm naturezas diferentes: o 1 é medição, o 2 é código — e para o 2 eu já tenho um suspeito nomeado com evidência nos arquivos que você já enviou.
+Item 1 — EXPOSURE_NORMALISER
+O bloqueio registrado no doc é "não há chain CBOE crua pareada por timestamp". Isso é verdade para o ramo de volume, mas não para o ramo de OI — e é no ramo de OI que a calibração deve ser feita. Motivo: OI é estático durante a sessão (atualiza no overnight), então não existe problema de pareamento temporal para ele.
+Caminho A — decide se o normalizador é escalar ou função, sem captura nova.
+Para um strike fixo, com OI constante ao longo do dia:
+
+
+
+gex_oi(t) = k · Γ(t) · OI · S(t)² · 0.01     →     gex_oi(t) / [ Γ(t) · S(t)² ]  =  k · OI · 0.01  =  constante
+
+gex_oi(t) e S(t) você já tem no chain_strikes. Γ(t) você calcula por Black-Scholes usando a IV que já está no greeks_strikes (val1 call / val2 put), pareada a ~1 s. Você tem o run contíguo de 57 min em 07-15 com os dois arquivos.
+
+Se a razão for constante ao longo dos 57 min → k é escalar, e a Fase 1 pode calibrar um número por ticker.
+Se ela derivar sistematicamente com T (tempo até o vencimento) → k não é constante e a sentinela tem que virar exposure_normaliser(ticker, dte, session_time), o que muda a assinatura da função e é decisão de arquitetura, não de valor.
+
+Ressalvas obrigatórias no filtro, senão o teste dá ruído: restringir aos strikes com |gex_oi| bem acima de 0,01 (a quantização de 2 casas colapsa 22,8% dos strikes do QQQ para 0,00), usar só greek_type=gamma (vanna/charm têm magnitude não validada), e rodar em NQ_NDX e QQQ separadamente — 07-15 tem os dois no mesmo dia, o que também é a fragilidade que sustenta GEX_SPOT_EXPONENT=2.
+Caminho A′ — 10 linhas, custo zero, e estreita muito a busca. Some o gex_vol de todos os strikes de um payload e compare com o sum_gex_vol da mesma linha. Idem para OI. Se baterem exatamente, então não existe fator de escala na agregação, e a discrepância de ~4.747 vs ~31 tem que estar inteiramente na fórmula por strike. Se não baterem, você acabou de medir o fator direto, sem modelo nenhum. Qualquer dos dois resultados vale a pena e leva minutos.
+Caminho B — o valor absoluto de k, com um arquivo externo pequeno. Um único snapshot de open interest de fim de dia do NDX (e do QQQ) cobrindo os strikes do corpus. Não precisa de pareamento por timestamp, não precisa ser do mesmo instante, não precisa de série. Fontes viáveis: o arquivo diário público da CBOE, ou uma exportação de chain de qualquer corretora/terminal ao final do pregão. Com OI conhecido e a razão do Caminho A, k sai por divisão.
+Caminho C — captura desenhada. Só faz sentido depois do A. Se o A mostrar dependência de T, aí sim vale capturar 3 dias distintos com NQ e QQQ simultâneos cobrindo abertura, meio e fechamento, e com DTE variado (0, 1, 3, 7). Antes disso é gastar dia de mercado para responder pergunta que dado antigo já responde.
+Item 2 — o bug do zero gamma
+Não é falta de dado. Eu tenho um suspeito específico, e a evidência está nos arquivos que você já subiu.
+O diagnóstico: chain_strikes vem ordenado por strike — confirmei nas linhas que li (28256.41, 28266.41, 28276.41, … e 27710.94, 27735.94, 27760.94, …). greeks_strikes vem desordenado — confirmei no orig_greeks_sample10: 29196.41, 28856.41, 29186.41, 28776.41, 28691.41, 29126.41, 28506.41, …. E o conventions.py já registra isso como GREEKS_STRIKES_ORDER_GUARANTEED = False.
+Zero gamma exige gamma por strike, que vive no payload greeks. Se calc_structural_levels() monta o cumsum a partir de greeks_strikes sem ordenar por strike antes, o "cruzamento do zero" é calculado sobre uma sequência arbitrária — e o resultado é lixo intermitente cuja gravidade depende da ordem de emissão daquele ciclo. Isso reproduz exatamente o padrão observado: a maioria dos ciclos plausível, alguns em 25.413 / 24.180 / 8.469 com spot em 28.100.
+Caminho A — 80 linhas de código. O corpo de calc_structural_levels() e do filtro de liquidez de calc_gex_levels(). Eu confirmo ou descarto em minutos, e já saio com o patch. É o caminho mais curto por uma margem grande.
+Caminho B — teste da hipótese sem código e sem captura, script de 5 linhas. Para ~30 ciclos, três colunas: zero_gamma_server (do sample_gamma_levels.csv), zero_gamma_api (do chain_strikes no mesmo timestamp) e strikes_is_sorted (booleano calculado sobre o strikes_json do greeks_strikes do mesmo ciclo). Se as falhas coincidirem com is_sorted=False, a hipótese está provada e a correção é um sorted(). Todos os três dados já estão no repositório.
+Caminho C — blindagem, independente da causa. Três asserções na camada de observabilidade do servidor, que fazem o bug falhar ruidosamente em vez de sair no CSV:
+
+min(strikes) <= zero_gamma <= max(strikes) — o nível não pode cair fora da própria cadeia. O 8469.89 viola.
+abs(zero_gamma - spot)/spot <= banda — mesma banda da V4 do addon, mas aplicada na origem.
+strikes ordenado por strike antes de qualquer cumsum, verificado por asserção e não por convenção.
+
+Isso vale fazer mesmo que o Caminho A resolva a causa, porque é a diferença entre "consertamos aquele bug" e "essa classe de bug não sai mais do servidor".
+Ordem recomendada
+
+
+
+#
+ação
+custo
+fecha
+
+
+
+1
+Caminho A′ do item 1 (Σ strikes vs sum_gex_*)
+minutos, dado existente
+exclui ou mede fator de agregação
+
+
+2
+Caminho B do item 2 (is_sorted × falha)
+script de 5 linhas, dado existente
+prova a causa do bug do zero gamma
+
+
+3
+Caminho A do item 2 (80 linhas de código)
+copiar e colar
+dá o patch
+
+
+4
+Caminho A do item 1 (invariância de gex_oi/Γ·S²)
+algumas horas de análise, dado existente
+decide escalar vs função — é a decisão de arquitetura
+
+
+5
+Caminho B do item 1 (1 snapshot de OI)
+1 arquivo externo
+dá o valor absoluto de k
+
+
+6
+Caminho C do item 1 (captura nova)
+1–3 dias de pregão
+só se o passo 4 pedir
+
+
+Os passos 1 a 4 não exigem nenhum dado novo — só recombinação do que já está no 

@@ -1,0 +1,88 @@
+#!/usr/bin/env python3
+"""
+field_table.py — Runtime per-field scale table loader (P3/P3.2).
+
+Carrega calibration_v4.json no startup e expoe:
+    apply(table, fields_dict, ticker) -> None (modifica in-place)
+
+Para cada campo presente em fields_dict e na table[ticker]:
+    - Se structural (sign_class=="structural"): pass-through (gain=1, negate=False)
+    - Se aligned ou flipped: v = v * gain; se negate=True, v = -v
+
+USO:
+    import field_table
+    TABLE = field_table.load("calibration_v4.json")
+    field_table.apply(TABLE, my_flow_dict, "NQ_NDX")
+"""
+from __future__ import annotations
+import json
+import os
+from pathlib import Path
+
+_DEFAULT_PATH = Path(__file__).parent / "calibration_v4.json"
+
+
+def load(path: str | Path | None = None) -> dict:
+    """Load calibration table from JSON. Returns dict with ticker->field->params."""
+    p = Path(path) if path else _DEFAULT_PATH
+    if not p.exists():
+        return {"version": "draft", "QQQ": {}, "NQ_NDX": {}}
+    with open(p, "r", encoding="utf-8") as fh:
+        return json.load(fh)
+
+
+def apply(table: dict, fields_dict: dict, ticker: str) -> dict:
+    """Transform a dict like {'zgr': -12.99, 'zcvr': 18.6, ...} in-place.
+
+    Returns the same dict (modified) for convenience.
+    """
+    ticker_table = table.get("ticker", table).get(ticker, {})
+    if not ticker_table:
+        return fields_dict  # no table for this ticker -> pass-through
+
+    for key, val in list(fields_dict.items()):
+        if not isinstance(val, (int, float)):
+            continue
+        entry = ticker_table.get(key)
+        if entry is None:
+            continue
+        sign_class = entry.get("sign_class", "structural")
+        if sign_class == "structural" and key not in [
+            "ocharm", "zvanna",  # R1: fields needing scale even if structural
+        ]:
+            continue  # pass-through
+        gain = entry.get("gain", 1.0)
+        negate = entry.get("negate", False)
+        if abs(val) > 1e-6:
+            new_val = val * gain
+            if negate:
+                new_val = -new_val
+            fields_dict[key] = new_val
+
+    return fields_dict
+
+
+def apply_levels(table: dict, levels_dict: dict, ticker: str) -> dict:
+    """Apply table to a levels dict (dex_0dte, levels_o, levels_z).
+
+    Same as apply() but also handles fields like 'agg_call_dex', 'agg_dex'.
+    """
+    return apply(table, levels_dict, ticker)
+
+
+def calibration_summary(table: dict) -> None:
+    """Print human-readable summary of loaded calibration."""
+    for ticker in ("QQQ", "NQ_NDX"):
+        t = table.get(ticker, {})
+        if not t:
+            print(f"{ticker}: sem entradas")
+            continue
+        n = len(t)
+        n_struct = sum(1 for e in t.values() if e.get("sign_class") == "structural")
+        print(f"{ticker}: {n} campos ({n_struct} structural, {n - n_struct} calibrados)")
+
+
+if __name__ == "__main__":
+    t = load()
+    calibration_summary(t)
+    print(json.dumps(t.get("NQ_NDX", {}), indent=2))

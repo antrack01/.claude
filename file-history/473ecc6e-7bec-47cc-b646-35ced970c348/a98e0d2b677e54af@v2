@@ -1,0 +1,17 @@
+# Revisão Fable 5 — Resolução das 10 contradições, novo `cboe_server_next` e Gammetric NT8
+
+> Entregável do prompt `prompt-fable5-revisao-varredura.md` (31/Jul/2026).
+> Autor: Claude Fable 5. Base: relatório de varredura 31/Jul (autoritativo),
+> `conventions.py` (Fase 1), `Análise claude opus 5.txt`, `RESOLUCAO-FINAL-SECAO8`,
+> `ARCHITECTURE_rev2`, `nt8-...-fechamento-itens-1-4`, `api-gexbot-referencia`,
+> e auditoria linha-a-linha do `cboe_server_v3.py` (3.328 linhas).
+>
+> Marcadores de proveniência: [CALIBRADO] (dado sustenta) · [DERIVADO] (identidade
+> matemática/contrato 100%) · [REFUTADO] · [INDETERMINADO] · [PLAUSÍVEL] (indício
+> forte, não fechado).
+
+---
+
+## 1. Resumo executivo
+
+<!-- PLACEHOLDER-RESUMO -->

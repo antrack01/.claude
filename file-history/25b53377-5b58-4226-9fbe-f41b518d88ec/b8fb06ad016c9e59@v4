@@ -1,0 +1,3 @@
+- [Indicadores Originais Intocáveis](indicadores-originais-intocaveis.md) — ⛔ NinjaTrader indicators that MUST NOT be modified (DLL-backed)
+- [Reconstrução do cboe_server](cboe-server-reconstrucao.md) — 🔄 Planejamento para rebuild do servidor local replicando API GexBot
+- [Resumo Sessao 17/Jul](sessao-17jul-resumo.md) — Status completo: RetailTraderPointV3_Local, proxy, ladder pendente

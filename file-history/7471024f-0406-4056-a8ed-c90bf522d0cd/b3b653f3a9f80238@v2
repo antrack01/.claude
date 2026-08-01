@@ -1,0 +1,145 @@
+"""
+barchart_integration_archive.py — Código Barchart removido do cboe_server_v2 (24/Jul/2026)
+
+Motivo da remocao:
+  Descoberta arquitetural (DESCOBERTA-arquitetura-gexbot-23jul.md):
+  O GexBot NAO usa dados reais de opcoes de futuros NQ (CME) para o ticker NQ_NDX.
+  Ele deriva NQ de NDX/QQQ (indice/ETF) via endpoint futures conversion.
+  Portanto, integrar Barchart (fonte CME) NAO aproxima o servidor do GexBot — AFASTA.
+
+  Decisao: arquivado como referencia. Pode ser reativado se houver necessidade futura
+  de um produto separado baseado em chain real CME.
+
+Arquivos relacionados:
+  - barchart_integration/barchart_client.py
+  - barchart_integration/cboe_server_v2_modificado.py
+  - ATUALIZACOES/cboe_server_v2_barchart_CORRIGIDO.py
+  - ATUALIZACOES/cboe_server_v2_barchart_CORRIGIDO (1).py
+  - barchart_integration/perfil_barchart/  (perfil Chrome)
+
+REF: startup-guide.md, DESCOBERTA-arquitetura-gexbot-23jul.md, api-gexbot-referencia.md
+"""
+
+# ===========================================================================
+# SECAO 1: Import e flag BARCHART_AVAILABLE (era linhas 31-36)
+# ===========================================================================
+#
+# try:
+#     import barchart_client
+#     BARCHART_AVAILABLE = True
+# except ImportError as exc:
+#     BARCHART_AVAILABLE = False
+#     log.debug("barchart_client nao disponivel (%s) — integracao Barchart desabilitada", exc)
+
+# ===========================================================================
+# SECAO 2: Constante USE_BARCHART (era linhas 75-78)
+# ===========================================================================
+#
+# # Barchart integration (NQ real data from CME)
+# # Feature toggle: USE_BARCHART=1 ativa dados NQ reais via Barchart
+# # Fallback: QQQ scaling (comportamento atual) se Barchart falhar
+# USE_BARCHART: bool = os.environ.get("USE_BARCHART", "0") == "1"
+
+# ===========================================================================
+# SECAO 3: Bloco Barchart no ciclo NQ_NDX (era linhas 2852-2923)
+# ===========================================================================
+#
+#                 # ── TENTAR BARCHART PRIMEIRO (se habilitado) ──────────
+#                 barchart_ok = False
+#                 _barchart_was_ok = getattr(fetch_and_write, "_barchart_was_ok", False)
+#                 if USE_BARCHART and BARCHART_AVAILABLE:
+#                     try:
+#                         log.info("NQ_NDX: tentando Barchart...")
+#                         barchart_client.BarchartSessionManager.get_session_static()
+#                         df_raw_nq, _ = barchart_client.fetch_barchart_chain(
+#                             session=barchart_client.BarchartSessionManager.get_session_static(),
+#                         )
+#                         # Spot NQ via yfinance (Barchart nao retorna spot do futuro)
+#                         _, nq_spot_bc = get_nq_spot(spot_qqq_cached)
+#                         df_nq_bc = barchart_client.prepare_barchart_chain(df_raw_nq, nq_spot_bc)
+#
+#                         if not df_nq_bc.empty and nq_spot_bc > 100:
+#                             # Calcular niveis GEX/DEX DIRETAMENTE dos dados NQ reais
+#                             # SEM scaling, SEM calibracao 19.3x
+#                             levels_nq = scale_levels_to_nq(
+#                                 _qqq_cache["levels"], spot_qqq_cached, ratio
+#                             )
+#                             # Substituir niveis escalados por niveis reais NQ
+#                             dex_nq_bc = calc_dex_levels(df_nq_bc, nq_spot_bc, dte_filter=0)
+#                             levels_z_bc = calc_gex_levels(df_nq_bc, nq_spot_bc, dte_filter=0)
+#                             levels_o_bc = calc_overnight_levels(df_nq_bc, nq_spot_bc)
+#
+#                             levels_nq.update(levels_z_bc)
+#                             levels_nq.update(dex_nq_bc)
+#                             levels_nq.update({
+#                                 "o_mlgamma": levels_o_bc.get("o_mlgamma", 0),
+#                                 "o_msgamma": levels_o_bc.get("o_msgamma", 0),
+#                                 "one_mcall": levels_o_bc.get("one_mcall", 0),
+#                                 "one_mput":  levels_o_bc.get("one_mput", 0),
+#                                 "one_agg_call_dex": levels_o_bc.get("one_agg_call_dex", 0),
+#                                 "one_agg_put_dex":  levels_o_bc.get("one_agg_put_dex", 0),
+#                                 "one_agg_dex":      levels_o_bc.get("one_agg_dex", 0),
+#                                 "one_net_dex":      levels_o_bc.get("one_net_dex", 0),
+#                                 "one_net_call_dex": levels_o_bc.get("one_net_call_dex", 0),
+#                                 "one_net_put_dex":  levels_o_bc.get("one_net_put_dex", 0),
+#                             })
+#
+#                             flow_nq = flow_calc["NQ_NDX"].update(
+#                                 df_nq_bc, nq_spot_bc, df_raw_nq
+#                             )
+#                             greeks_nq = calc_second_order_greeks(df_nq_bc, nq_spot_bc)
+#
+#                             validate_output("NQ_NDX", levels_nq, nq_spot_bc)
+#                             write_csv("NQ_NDX", levels_nq, flow_nq, nq_spot_bc,
+#                                       df_nq_bc, greeks_nq)
+#                             barchart_ok = True
+#                             fetch_and_write._barchart_was_ok = True
+#                             nq_spot_final = nq_spot_bc
+#
+#                             log.info(
+#                                 "NQ_NDX: Barchart OK  spot=%.0f  zgr=%.1f  "
+#                                 "zcvr=%.1f  sum_gex=%.0f  strikes=%d",
+#                                 nq_spot_bc, flow_nq.get("zgr", 0),
+#                                 flow_nq.get("zcvr", 0),
+#                                 levels_nq.get("net_gex_vol", 0),
+#                                 len(df_nq_bc),
+#                             )
+#                         else:
+#                             log.warning("NQ_NDX: Barchart retornou dados vazios")
+#
+#                     except Exception as bc_exc:
+#                         log.warning(
+#                             "NQ_NDX: Barchart falhou (%s: %s), "
+#                             "usando fallback QQQ scaling",
+#                             type(bc_exc).__name__, bc_exc,
+#                         )
+#
+#                 # ── FALLBACK: QQQ scaling ─────────────────────────────
+#                 if not barchart_ok:
+#                     if _barchart_was_ok:
+#                         log.warning("NQ_NDX: Barchart falhou mas ja funcionou — mantendo dados Barchart anteriores")
+#                         raise RuntimeError("Barchart intermitente — skip fallback")
+#                     levels_nq = scale_levels_to_nq(
+#                         _qqq_cache["levels"], spot_qqq_cached, ratio
+#                     )
+
+# ===========================================================================
+# SECAO 4: CLI argumento --use-barchart (era linhas 3075-3076, 3083-3085)
+# ===========================================================================
+#
+#     parser.add_argument("--use-barchart", action="store_true",
+#                         help="Ativar integracao Barchart para dados NQ reais (CME)")
+#
+#     if args.use_barchart:
+#         USE_BARCHART = True
+#         log.info("Barchart integration ATIVADA (USE_BARCHART=True)")
+
+# ===========================================================================
+# SECAO 5: Log BARCHART_AVAILABLE (era linha 3090)
+# ===========================================================================
+#
+#     log.info("USE_BARCHART: %s (BARCHART_AVAILABLE: %s)", USE_BARCHART, BARCHART_AVAILABLE)
+
+# ===========================================================================
+# NOTA: barchart_client.py original em barchart_integration/barchart_client.py
+# ===========================================================================

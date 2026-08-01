@@ -1,0 +1,51 @@
+---
+name: sessao-21jul2026-resume
+description: Ponto de retomada — 21/Jul/2026 16:15 BRT — estado completo pós-sessão tarde
+metadata:
+  type: session_resume
+  date: 2026-07-21
+---
+
+# Ponto de Retomada — 21/Jul/2026 (16:15 BRT)
+
+## Como Reiniciar
+```bash
+cd D:\SPECT\RTI-Local\novo-servidor
+python cboe_server_v2.py                     # Terminal 1
+python captura_dupla.py --compare --interval 60  # Terminal 2 (opcional)
+```
+
+## Estado Atual
+- **Arquivo**: `D:\SPECT\RTI-Local\novo-servidor\cboe_server_v2.py` (~3470 linhas)
+- **Porta**: 127.0.0.1:8081
+- **Fonte NQ_NDX**: Chain NDX real da OpenBB CBOE (NÃO mais QQQ scaling)
+- **Refresh**: 60s
+
+## Principais Mudanças (tarde 21/Jul)
+- ✅ NDX real substituiu QQQ scaling para NQ_NDX
+- ✅ Zero_gamma QQQ trocado de OI-based para volume-based (melhorou mas ainda impreciso)
+- ✅ Calibração empírica adicionada (CALIB_NQ com fatores para DEX/greeks)
+- ❌ **BUG: Calibração não está sendo aplicada** — servidor serve CSV pré-carregado, ciclo novo parece não executar
+
+## Problemas Conhecidos
+1. **Zero_gamma ainda impreciso** — Precisa spline interpolation
+2. **NQ strikes laterais errados** — NDX strikes ≠ NQ futures strikes
+3. **Calibração não funciona** — Verificar se ciclo NDX está rodando
+4. **zgr/gexoflow inconsistentes** — Refresh 60s vs API 5s
+
+## Arquivos do Projeto
+- `cboe_server_v2.py` — Servidor principal
+- `captura_dupla.py` — Captura simultânea
+- `PLANO.md` / `STATUS.md` — Documentação
+
+## Documentação Salva
+- `memory/sessions/sessao-21jul2026.md` — Sessão manhã
+- `memory/sessions/sessao-21jul2026-parte2.md` — Sessão tarde (NOVO)
+- `memory/sessions/sessao-21jul2026-resume.md` — Este arquivo
+- `memory/projects/cboe-server-v2.md` — Projeto
+- `memory/references/cboe-server-procotolos.md` — Protocolos
+
+## Sessões Relacionadas
+- [[sessao-21jul2026]] — Manhã: fórmulas, dexoflow, dealer store
+- [[sessao-21jul2026-parte2]] — Tarde: NDX real, calibração (NOVO)
+- [[sessao-20jul2026]] — Implementação inicial

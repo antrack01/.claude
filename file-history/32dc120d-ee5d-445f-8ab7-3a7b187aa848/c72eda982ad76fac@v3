@@ -1,0 +1,80 @@
+---
+name: cboe-server-v2
+description: Projeto cboe_server_v2 — substituto local API GexBot
+status: em desenvolvimento
+ultima-atualizacao: 2026-07-21 17:15 BRT
+---
+
+# Projeto: cboe_server_v2
+
+## Descrição
+Servidor HTTP local que replica o contrato da API GexBot (gexbot.com)
+usando OpenBB CBOE como fonte de dados de opções. Serve dados para
+indicadores NinjaTrader (RT_GammaLevels, RT_OptionsSentiment).
+
+## Diretório
+`D:\SPECT\RTI-Local\novo-servidor\cboe_server_v2.py`
+
+## Status (21/Jul/2026 17:15 BRT)
+✅ Servidor reconstruído da versão intacta de 18/Jul (D:\SPECT\tools\rti-proxy\)
+✅ 2.425 linhas, 39 funções, compila sem erros
+✅ Correções aplicadas:
+  - zero_gamma volume-based (calc_structural_levels)
+  - greeks_strikes retorna strikes (build_greeks_strikes)
+  - VEX = φ(d₁) × d₂ (IV collapse, não vanna_BS)
+  - major_long_gamma/major_short_gamma como strikes
+❌ Pendente: testar ao vivo com mercado aberto (22/Jul)
+
+## Correções Aplicadas Nesta Sessão
+
+### 1. zero_gamma: OI-based → Volume-based ✅
+- `calc_structural_levels`: adicionado `call_gex_v`/`put_gex_v` com `* spot * 0.01`
+- zero_gamma usa volume-based net_gex com zero crossing direto (não cumsum)
+- Conforme API: "spline interpolation on gex by volume"
+
+### 2. greeks_strikes: valores → strikes ✅
+- `build_greeks_strikes`: `major_positive`/`major_negative` agora são STRIKES
+- Usa `major_positive_strike`, `major_negative_strike` etc.
+- Antes retornava 0.58 (valor gamma), agora retorna 710.0 (strike)
+
+### 3. VEX: vanna_BS → IV collapse ✅
+- `build_greeks_strikes`: VEX = `_norm_pdf(d1) * d2` (não `-_norm_pdf(d1)*d2/iv`)
+- Alinhado com a fórmula GexBot para IV collapse
+
+## Fórmulas Validadas
+```
+GEX = gamma_BS × OI × S × 0.01     ✅
+VEX = φ(d₁) × d₂                    ✅ (IV collapse, NÃO vanna_BS)
+CEX = -γ × d₂ / (2√T)               ✅
+DEX (agg) = Σ(delta × OI)           ✅
+DEX (net) = Σ(delta × volume × 100) ✅
+```
+
+## NQ Scaling (via QQQ)
+```
+ratio = RATIO_NDX_QQQ_FALLBACK (41.3562)
+PRICE × ratio      (zero_gamma, z_mlgamma, z_msgamma)
+DEX × 0.2 × ratio  (net_dex, agg_dex)
+GEX × ratio        (net_gex_vol)
+Flow/greeks da chain QQQ escalados pelo ratio
+```
+
+## Endpoints (todos implementados)
+| Endpoint | Status | Descrição |
+|----------|--------|-----------|
+| `action=validate` | ✅ | Health check |
+| `action=data&tables=orderflow` | ✅ | 52 campos |
+| `action=data&tables=classic_majors` | ✅ | GEX majors |
+| `action=data&tables=state_majors` | ✅ | State majors |
+| `action=data&tables=chain_strikes` | ✅ | Per-strike GEX |
+| `action=data&tables=greeks_strikes` | ✅ | Per-strike greeks |
+| `action=data&tables=greeks_majors` | ✅ | Aggregated greeks |
+| `action=data&tables=chain_levels` | ✅ | Top 5 strikes |
+| `action=poll` | ✅ | Poll incremental |
+| `action=reload` | ✅ | Força recarga |
+
+## Sessões Relacionadas
+- [[sessao-21jul2026]] — Manhã: fórmulas, dexoflow, dealer store
+- [[sessao-21jul2026-parte2]] — Tarde: NDX real, calibração
+- [[sessao-21jul2026-resume]] — Ponto de retomada
+- [[cboe-server-procotolos]] — Protocolos técnicos

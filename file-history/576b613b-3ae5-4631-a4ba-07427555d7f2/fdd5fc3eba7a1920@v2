@@ -1,0 +1,1287 @@
+"""
+cboe_server_v2.py — Novo Servidor RTI-Local (reescrito)
+Workstation: SPECT | Data: 17/Jul/2026 | Versão: 3.0
+
+Replica localmente o contrato da API GexBot (gexbot-openapi v2.2.0)
+usando OpenBB CBOE como fonte de dados.
+
+REGRAS ABSOLUTAS:
+    - NQ_NDX usa EXCLUSIVAMENTE a chain QQQ como proxy (nunca NDX CBOE)
+    - SCALE_GEX = spot_qqq² × 0.01 (nunca spot_ndx_cboe)
+    - Núcleo de cálculos SEM CONTRACT_MULT (escala sint32 da API real)
+    - net_dex ≠ agg_dex (separados, conforme API real)
+"""
+
+import argparse
+import csv as csv_module
+import json
+import logging
+import math
+import os
+import sys
+import threading
+import time
+from datetime import datetime, date
+from http.server import BaseHTTPRequestHandler, HTTPServer
+from urllib.parse import parse_qs, urlparse
+
+import numpy as np
+import pandas as pd
+
+# ---------------------------------------------------------------------------
+# Logging
+# ---------------------------------------------------------------------------
+logging.basicConfig(
+    level=logging.INFO,
+    format="%(asctime)s [%(levelname)s] %(message)s",
+    datefmt="%Y-%m-%d %H:%M:%S",
+)
+log = logging.getLogger("cboe_server_v2")
+
+# ===========================================================================
+# CONSTANTES GLOBAIS (SPEC.md §8 — adaptadas para escala sint32)
+# ===========================================================================
+
+# --- Multiplicadores (NÃO usar em cálculos internos - manter=1.0 para escala sint32)
+# CONTRACT_MULT e NET_GEX_MULT são SUSPEITOS de causar superestimativa.
+# Mantidos como 1.0 até validação contra API real confirmar necessidade.
+CONTRACT_MULT: float = 1.0       # NÃO usar em cálculos de gex/dex internos
+NET_GEX_MULT: float = 1.0         # NÃO usar em flows — validar contra API primeiro
+PERCENTIL_LIQ: float = 0.20       # Percentil de corte VOL+OI em structural_levels
+PUTS_NEGATIVE_SIGN: bool = True   # Put GEX negativo — NUNCA alterar sem revisão
+MAX_CSV_ROWS: int = 25000
+DEFAULT_REFRESH: int = 60
+RATIO_NDX_QQQ_FALLBACK: float = 41.155  # Ratio fixo QQQ→NQ — atualizar cada manhã
+USE_QQQ_PROXY: bool = True
+CSV_DIR: str = r"D:\SPECT\RTI-Local"
+DEFAULT_PORT: int = 8081
+
+SUPPORTED_TICKERS = ("QQQ", "NQ_NDX")
+
+# ===========================================================================
+# CSV HEADER (contrato de saída — SPEC.md §3)
+# ===========================================================================
+
+CSV_HEADER = [
+    "timestamp", "datetime", "date", "ticker", "spot",
+    "z_mlgamma", "z_msgamma",
+    "o_mlgamma", "o_msgamma",
+    "zero_mcall", "zero_mput",
+    "one_mcall", "one_mput",
+    "zgr", "ogr", "zcvr", "ocvr",
+    "dexoflow", "one_dexoflow",
+    "gexoflow", "one_gexoflow",
+    "cvroflow", "one_cvroflow",
+    "zero_gamma",
+    "mpos_vol", "mpos_oi", "mneg_vol", "mneg_oi",
+    "net_gex_vol",
+    "state_zero_gamma", "state_mpos_vol", "state_mneg_vol", "state_net_gex_vol",
+    "agg_dex", "agg_call_dex", "agg_put_dex",
+    "one_agg_dex", "one_agg_call_dex", "one_agg_put_dex",
+    "net_dex", "net_call_dex", "net_put_dex",
+    "one_net_dex", "one_net_call_dex", "one_net_put_dex",
+    "min_dte", "sec_min_dte",
+    "zvanna", "ovanna", "zcharm", "ocharm",
+]
+
+# ===========================================================================
+# GLOBAL STATE
+# ===========================================================================
+
+data_lock = threading.Lock()
+
+dataset: dict = {
+    "orderflow": [],        # list[dict] — records contínuos
+    "classic_majors": [],   # list[dict] — period="zero" e period="full"
+    "state_majors": [],     # list[dict] — period="zero" e period="full"
+    "chain_strikes": [],    # list[dict] — NOVO: chain_type + strikes_json
+    "greeks_strikes": [],   # list[dict] — NOVO: greek_type + strikes_json
+}
+
+_server_start_time: float = time.time()
+last_timestamp: int = 0
+_written_ts_cache: set = set()
+
+# ===========================================================================
+# FUNÇÕES MATEMÁTICAS AUXILIARES
+# ===========================================================================
+
+
+def _norm_pdf(x: float) -> float:
+    """Densidade da normal padrão N'(x)."""
+    return math.exp(-0.5 * x * x) / math.sqrt(2.0 * math.pi)
+
+
+def _zero_cross_x(xs: np.ndarray, ys: np.ndarray) -> tuple[float, bool]:
+    """Interpolação linear do zero crossing de uma curva (xs, ys).
+
+    Retorna (x, crossed):
+        x: o x onde ys muda de sinal, ou o x com |ys| mínimo se não há cruzamento.
+        crossed: True se um cruzamento de sinal real foi encontrado.
+    """
+    xs = np.asarray(xs, float)
+    ys = np.asarray(ys, float)
+    for i in range(1, len(ys)):
+        if np.sign(ys[i - 1]) * np.sign(ys[i]) < 0:
+            denom = ys[i] - ys[i - 1]
+            if abs(denom) > 1e-9:
+                x_cross = xs[i - 1] - ys[i - 1] * (xs[i] - xs[i - 1]) / denom
+            else:
+                x_cross = (xs[i] + xs[i - 1]) / 2.0
+            return float(x_cross), True
+    # Sem zero crossing: retornar ponto com |ys| mínimo
+    idx_min = int(np.argmin(np.abs(ys)))
+    return float(xs[idx_min]), False
+
+
+# ===========================================================================
+# CAMADA 1 — FETCH (reaproveitado do servidor anterior)
+# ===========================================================================
+
+
+def fetch_cboe_chain(symbol: str) -> tuple[pd.DataFrame, float]:
+    """Busca a chain de opções no OpenBB CBOE.
+
+    Args:
+        symbol: Ticker da chain a buscar (sempre "QQQ" neste servidor).
+
+    Returns:
+        (df_raw, spot): DataFrame bruto e preço spot do underlying.
+
+    Raises:
+        ValueError: Se nenhum dado for retornado.
+    """
+    from openbb import obb  # import local — evita erro de import sem OpenBB
+
+    log.info("Buscando chain CBOE para %s...", symbol)
+    result = obb.derivatives.options.chains(symbol=symbol, provider="cboe")
+    df_raw = result.to_df()
+
+    if df_raw.empty:
+        raise ValueError(f"Nenhum dado CBOE retornado para {symbol}")
+
+    spot_col = "underlying_price"
+    if spot_col not in df_raw.columns:
+        raise ValueError(f"Coluna '{spot_col}' ausente no retorno CBOE para {symbol}")
+
+    spot = float(df_raw[spot_col].dropna().iloc[0])
+    log.info("Chain %s OK: %d linhas, spot=%.2f", symbol, len(df_raw), spot)
+    return df_raw, spot
+
+
+# ===========================================================================
+# CAMADA 2 — PREPARAÇÃO (reaproveitado do servidor anterior)
+# ===========================================================================
+
+
+def prepare_chain(df_raw: pd.DataFrame, spot: float) -> pd.DataFrame:
+    """Normaliza e enriquece o DataFrame bruto da chain CBOE.
+
+    Garante colunas padronizadas: strike, expiration, dte, call_delta,
+    put_delta (sempre ≤ 0), call_gamma, put_gamma, call_oi, put_oi,
+    call_volume, put_volume, call_iv, put_iv.
+
+    Args:
+        df_raw: DataFrame bruto retornado por fetch_cboe_chain.
+        spot: Preço spot do underlying.
+
+    Returns:
+        DataFrame normalizado com greeks calculados via Black-Scholes quando ausentes.
+
+    Notes:
+        - put_delta = -abs(put_delta) é permanente, não opcional.
+        - DTE calculado a partir de expiration vs. data atual.
+    """
+    now = pd.Timestamp.now().normalize()
+
+    # --- Pivot: agrupa calls e puts por (strike, expiration) ---
+    strike_exp_map: dict = {}
+
+    for _, row in df_raw.iterrows():
+        strike = float(row["strike"])
+        exp = row["expiration"]
+        exp_dt = (
+            pd.to_datetime(exp) if isinstance(exp, str) else pd.Timestamp(exp)
+        ).normalize()
+
+        raw_dte = row.get("dte", None)
+        if raw_dte is not None and not pd.isna(raw_dte):
+            dte = int(raw_dte)
+        else:
+            dte = max(0, (exp_dt - now).days)
+
+        key = (strike, exp_dt)
+        if key not in strike_exp_map:
+            strike_exp_map[key] = {
+                "strike":     strike,
+                "expiration": exp_dt,
+                "dte":        dte,
+                "call_oi":    0.0, "call_vol":   0.0, "call_iv":    0.30,
+                "call_delta": 0.0, "call_gamma": 0.0,
+                "put_oi":     0.0, "put_vol":    0.0, "put_iv":     0.30,
+                "put_delta":  0.0, "put_gamma":  0.0,
+            }
+
+        opt_type = str(row.get("option_type", "")).lower()
+        oi    = float(row.get("open_interest",     0)    or 0)
+        vol   = float(row.get("volume",            0)    or 0)
+        iv    = float(row.get("implied_volatility", 0.30) or 0.30)
+        delta = float(row.get("delta",             0)    or 0)
+        gamma = float(row.get("gamma",             0)    or 0)
+        iv    = iv if iv > 0 else 0.30
+
+        if opt_type == "call":
+            strike_exp_map[key]["call_oi"]    = oi
+            strike_exp_map[key]["call_vol"]   = vol
+            strike_exp_map[key]["call_iv"]    = iv
+            strike_exp_map[key]["call_delta"] = delta
+            strike_exp_map[key]["call_gamma"] = gamma
+        elif opt_type == "put":
+            strike_exp_map[key]["put_oi"]    = oi
+            strike_exp_map[key]["put_vol"]   = vol
+            strike_exp_map[key]["put_iv"]    = iv
+            strike_exp_map[key]["put_delta"] = -abs(delta)  # REGRA PERMANENTE
+            strike_exp_map[key]["put_gamma"] = gamma
+
+    df = pd.DataFrame(list(strike_exp_map.values()))
+
+    if df.empty:
+        log.warning("prepare_chain: DataFrame vazio após pivot")
+        return df
+
+    # Preencher NaN numéricos com 0
+    id_cols = {"strike", "expiration", "dte"}
+    for col in df.columns:
+        if col not in id_cols:
+            df[col] = pd.to_numeric(df[col], errors="coerce").fillna(0.0)
+
+    # Garantir put_delta ≤ 0 em toda a coluna (defesa dupla)
+    df["put_delta"] = -df["put_delta"].abs()
+    # Flags para BS recalculado
+    df["call_gamma_is_bs"] = False
+    df["put_gamma_is_bs"]  = False
+    # Preencher gammas zerados via Black-Scholes
+    df = _recalculate_gamma_bs(df, spot)
+
+    # Ordenar por expiration, strike
+    df = df.sort_values(["expiration", "strike"]).reset_index(drop=True)
+
+    log.info(
+        "prepare_chain: %d strike×exp combinações, DTEs únicos: %s",
+        len(df), sorted(df["dte"].unique()),
+    )
+    return df
+
+
+def _recalculate_gamma_bs(df: pd.DataFrame, spot: float) -> pd.DataFrame:
+    """Preenche gammas zerados via Black-Scholes.
+
+    Quando a CBOE não retorna gamma (zero ou NaN), calcula via BS
+    e marca a flag gamma_is_bs=True para que o FlowCalculator possa
+    excluir esses strikes do cálculo de vanna/charm (que oscilam
+    artificialmente com spot a cada 60s).
+    """
+    RISK_FREE = 0.05
+    for side_marker, side_bs in [("call", "call"), ("put", "put")]:
+        gamma_col = f"{side_bs}_gamma"
+        iv_col    = f"{side_bs}_iv"
+        delta_col = f"{side_bs}_delta"
+        is_bs_col = f"{side_bs}_gamma_is_bs"
+
+        for idx in df.index:
+            if df.loc[idx, gamma_col] > 0:
+                continue  # gamma CBOE real — manter
+            K   = df.loc[idx, "strike"]
+            dte = max(int(df.loc[idx, "dte"]), 1)
+            T   = dte / 365.0
+            sqrt_T = math.sqrt(T)
+            iv  = max(0.05, min(float(df.loc[idx, iv_col]) or 0.30, 2.0))
+
+            if iv <= 0 or T <= 0:
+                continue
+
+            try:
+                d1 = (math.log(spot / K) + (RISK_FREE + 0.5 * iv**2) * T) / (iv * sqrt_T)
+                gamma_bs = _norm_pdf(d1) / (spot * iv * sqrt_T)
+
+                if side_bs == "call":
+                    delta_bs = _norm_cdf(d1)
+                else:
+                    delta_bs = -_norm_cdf(-d1)
+
+                df.loc[idx, gamma_col] = gamma_bs
+                df.loc[idx, delta_col] = delta_bs
+                df.loc[idx, is_bs_col] = True
+            except (ValueError, ZeroDivisionError, OverflowError):
+                continue
+
+    return df
+
+
+def _norm_cdf(x: float) -> float:
+    """Função de distribuição acumulada da normal padrão Φ(x)."""
+    return 0.5 * (1.0 + math.erf(x / math.sqrt(2.0)))
+
+
+# ===========================================================================
+# CAMADA 3 — STUBS DE CÁLCULO (a serem implementados nas Fases 1-7)
+# ===========================================================================
+
+
+def calc_dex_levels(df: pd.DataFrame, spot: float, dte_filter: int | None = None) -> dict:
+    """Calcula níveis DEX (agg e net) na escala sint32.
+
+    Args:
+        df: Chain normalizada.
+        spot: Spot do underlying (spot_qqq).
+        dte_filter: 0 para 0DTE; None para todos DTEs.
+
+    Returns:
+        dict com agg_call_dex, agg_put_dex, agg_dex,
+              net_call_dex, net_put_dex, net_dex.
+
+    Notas de implementação (Fase 1):
+        - API real mostra agg_call_dex NEGATIVO e agg_put_dex POSITIVO
+        - net_dex = net_call_dex + net_put_dex (NÃO agg_dex)
+        - CONTRACT_MULT não deve ser usado (escala sint32)
+    """
+    log.warning("STUB: calc_dex_levels não implementada — retornando zeros")
+    return {
+        "agg_call_dex": 0.0, "agg_put_dex": 0.0, "agg_dex": 0.0,
+        "net_call_dex": 0.0, "net_put_dex": 0.0, "net_dex": 0.0,
+    }
+
+
+def calc_walls(df: pd.DataFrame, mult: float = 1.0) -> dict:
+    """Calcula Call/Put Wall por OI e Vol.
+
+    Args:
+        df: Chain normalizada (já filtrada por DTE se necessário).
+        mult: Multiplicador (default 1.0 — escala sint32).
+
+    Returns:
+        dict com CALL_WALL_OI, PUT_WALL_OI, CALL_WALL_VOL, PUT_WALL_VOL,
+              zero_mcall, zero_mput, mpos_oi, mneg_oi.
+    """
+    log.warning("STUB: calc_walls não implementada — retornando zeros")
+    return {
+        "CALL_WALL_OI": 0.0, "PUT_WALL_OI": 0.0,
+        "CALL_WALL_VOL": 0.0, "PUT_WALL_VOL": 0.0,
+        "zero_mcall": 0.0, "zero_mput": 0.0,
+        "mpos_oi": 0.0, "mneg_oi": 0.0,
+    }
+
+
+def calc_gex_curve_levels(df: pd.DataFrame, spot_ref: float) -> dict:
+    """Calcula GEX curve com zero crossing dinâmico.
+
+    Args:
+        df: Chain normalizada.
+        spot_ref: Spot para filtro ±15%.
+
+    Returns:
+        dict com gamma_flip_dinamico, vol_trigger, vol_attack.
+    """
+    log.warning("STUB: calc_gex_curve_levels não implementada — retornando zeros")
+    return {"gamma_flip_dinamico": 0.0, "vol_trigger": 0.0, "vol_attack": 0.0}
+
+
+def calc_structural_levels(df: pd.DataFrame, spot_ref: float) -> dict:
+    """Calcula níveis estruturais (GAMMA FLIP via cumsum).
+
+    Args:
+        df: Chain normalizada.
+        spot_ref: Spot para filtro ±15%.
+
+    Returns:
+        dict com zero_gamma, GAMMA FLIP ESTRUTURAL, DELTA FLIP OI.
+    """
+    log.warning("STUB: calc_structural_levels não implementada — retornando zeros")
+    return {
+        "zero_gamma": np.nan,
+        "GAMMA FLIP ESTRUTURAL": 0.0,
+        "DELTA FLIP OI": 0.0,
+    }
+
+
+def calc_gex_levels(df: pd.DataFrame, spot: float, dte_filter: int | None = None) -> dict:
+    """Agrega todos os sub-cálculos GEX em um dict canônico.
+
+    Args:
+        df: Chain normalizada.
+        spot: Spot do underlying (spot_qqq).
+        dte_filter: 0 para 0DTE; None para todos DTEs.
+
+    Returns:
+        dict com todos os campos do contrato (níveis, walls, zero_gamma, etc.).
+    """
+    log.warning("STUB: calc_gex_levels não implementada — retornando zeros")
+    return _empty_result()
+
+
+def calc_overnight_levels(df_full: pd.DataFrame, spot: float) -> dict:
+    """Calcula o_mlgamma e o_msgamma usando TODA a chain.
+
+    Args:
+        df_full: Chain completa (sem filtro de DTE).
+        spot: Spot do underlying.
+
+    Returns:
+        dict com o_mlgamma, o_msgamma, one_mcall, one_mput,
+              one_agg_call_dex, one_agg_put_dex, one_agg_dex,
+              one_net_dex, one_net_call_dex, one_net_put_dex.
+    """
+    log.warning("STUB: calc_overnight_levels não implementada — retornando zeros")
+    return {
+        "o_mlgamma": 0.0, "o_msgamma": 0.0,
+        "one_mcall": 0.0, "one_mput": 0.0,
+        "one_agg_call_dex": 0.0, "one_agg_put_dex": 0.0, "one_agg_dex": 0.0,
+        "one_net_dex": 0.0, "one_net_call_dex": 0.0, "one_net_put_dex": 0.0,
+    }
+
+
+class FlowCalculator:
+    """Calcula flows temporais (zgr, zcvr, gexoflow, etc.) — SEM multiplicadores.
+
+    Uma instância por ticker. Adaptado para snapshots a cada 60s.
+    """
+
+    MAX_VALID_GAP_SECONDS: float = 180.0
+
+    def __init__(self) -> None:
+        self.reset()
+
+    def _calc_exposures(self, df: pd.DataFrame, spot: float) -> dict:
+        """Calcula exposures brutas (gamma, vanna, dex) — SEM multiplicadores."""
+        log.warning("STUB: FlowCalculator._calc_exposures não implementada")
+        return {"gamma_exp": 0.0, "vanna_exp": 0.0, "dex_exp": 0.0}
+
+    def update(self, df: pd.DataFrame, spot: float) -> dict:
+        """Processa um novo ciclo e retorna os flows calculados."""
+        log.warning("STUB: FlowCalculator.update não implementada")
+        return {
+            "zgr": 0.0, "ogr": 0.0,
+            "zcvr": 0.0, "ocvr": 0.0,
+            "gexoflow": 0.0, "one_gexoflow": 0.0,
+            "cvroflow": 0.0, "one_cvroflow": 0.0,
+            "dexoflow": 0.0, "one_dexoflow": 0.0,
+        }
+
+    def reset(self) -> None:
+        """Zera o histórico."""
+        self._prev_z_gamma_exp: float | None = None
+        self._prev_o_gamma_exp: float | None = None
+        self._prev_z_vanna_exp: float | None = None
+        self._prev_o_vanna_exp: float | None = None
+        self._prev_z_dex_exp:   float | None = None
+        self._prev_o_dex_exp:   float | None = None
+        self._prev_zgr:         float | None = None
+        self._prev_ogr:         float | None = None
+        self._prev_zcvr:        float | None = None
+        self._prev_timestamp:   float | None = None
+
+
+def calc_second_order_greeks(df: pd.DataFrame, spot: float, r: float = 0.05) -> dict:
+    """Calcula vanna e charm via Black-Scholes — SEM multiplicadores.
+
+    Args:
+        df: Chain normalizada.
+        spot: Spot do underlying.
+        r: Taxa livre de risco.
+
+    Returns:
+        dict com zvanna, zcharm, ovanna, ocharm.
+    """
+    log.warning("STUB: calc_second_order_greeks não implementada — retornando zeros")
+    return {"zvanna": 0.0, "zcharm": 0.0, "ovanna": 0.0, "ocharm": 0.0}
+
+
+def build_chain_strikes(df: pd.DataFrame, spot: float, period: str, chain_type: str) -> dict:
+    """Constrói registro de chain_strikes com strikes_json.
+
+    Args:
+        df: Chain normalizada (já filtrada por DTE/period).
+        spot: Spot do underlying.
+        period: "zero" ou "full".
+        chain_type: "classic" (all OI) ou "state" (subset ~25%).
+
+    Returns:
+        dict no formato chain_strikes da API real.
+    """
+    log.warning("STUB: build_chain_strikes não implementada")
+    return {
+        "chain_type": chain_type, "period": period,
+        "spot": spot, "zero_gamma": 0.0,
+        "major_pos_vol": 0.0, "major_neg_vol": 0.0,
+        "major_pos_oi": 0.0, "major_neg_oi": 0.0,
+        "sum_gex_vol": 0.0, "sum_gex_oi": 0.0,
+        "strikes_json": "[]",
+    }
+
+
+def build_greeks_strikes(df: pd.DataFrame, spot: float, greek_type: str, period: str) -> dict:
+    """Constrói registro de greeks_strikes com strikes_json.
+
+    Args:
+        df: Chain normalizada.
+        spot: Spot do underlying.
+        greek_type: "delta", "gamma", "vanna", "charm".
+        period: "zero" (apenas).
+
+    Returns:
+        dict no formato greeks_strikes da API real.
+    """
+    log.warning("STUB: build_greeks_strikes não implementada")
+    return {
+        "greek_type": greek_type, "period": period,
+        "spot": spot,
+        "major_positive": 0.0, "major_negative": 0.0,
+        "major_long_gamma": 0.0, "major_short_gamma": 0.0,
+        "strikes_json": "[]",
+    }
+
+
+def _empty_result() -> dict:
+    """Retorna dict vazio canônico com todos os campos zerados."""
+    return {
+        "timestamp": 0, "datetime": "", "date": "", "ticker": "", "spot": 0.0,
+        "z_mlgamma": 0.0, "z_msgamma": 0.0,
+        "o_mlgamma": 0.0, "o_msgamma": 0.0,
+        "zero_mcall": 0.0, "zero_mput": 0.0,
+        "one_mcall": 0.0, "one_mput": 0.0,
+        "zgr": 0.0, "ogr": 0.0, "zcvr": 0.0, "ocvr": 0.0,
+        "dexoflow": 0.0, "one_dexoflow": 0.0,
+        "gexoflow": 0.0, "one_gexoflow": 0.0,
+        "cvroflow": 0.0, "one_cvroflow": 0.0,
+        "zero_gamma": 0.0,
+        "mpos_vol": 0.0, "mpos_oi": 0.0, "mneg_vol": 0.0, "mneg_oi": 0.0,
+        "net_gex_vol": 0.0,
+        "state_zero_gamma": 0.0, "state_mpos_vol": 0.0,
+        "state_mneg_vol": 0.0, "state_net_gex_vol": 0.0,
+        "agg_dex": 0.0, "agg_call_dex": 0.0, "agg_put_dex": 0.0,
+        "one_agg_dex": 0.0, "one_agg_call_dex": 0.0, "one_agg_put_dex": 0.0,
+        "net_dex": 0.0, "net_call_dex": 0.0, "net_put_dex": 0.0,
+        "one_net_dex": 0.0, "one_net_call_dex": 0.0, "one_net_put_dex": 0.0,
+        "min_dte": 0, "sec_min_dte": 0,
+        "zvanna": 0.0, "ovanna": 0.0, "zcharm": 0.0, "ocharm": 0.0,
+        "call_wall_oi": 0.0, "put_wall_oi": 0.0,
+        "call_wall_vol": 0.0, "put_wall_vol": 0.0,
+        "net_gex": 0.0,
+        "gamma_flip_estrutural": 0.0, "delta_flip_oi": 0.0,
+        "gamma_flip_dinamico": 0.0, "vol_trigger": 0.0, "vol_attack": 0.0,
+        "gex_call_max": 0.0, "gex_put_max": 0.0,
+        "gamma_pos_oi": 0.0, "gamma_neg_oi": 0.0,
+        "gamma_pos_vol": 0.0, "gamma_neg_vol": 0.0,
+        "delta_pos_oi": 0.0, "delta_neg_oi": 0.0,
+        "delta_pos_vol": 0.0, "delta_neg_vol": 0.0,
+    }
+
+
+# ===========================================================================
+# CAMADA 4 — ESCALA NQ (reaproveitado)
+# ===========================================================================
+
+
+def get_nq_ratio(spot_qqq: float) -> tuple[float, float]:
+    """Retorna (ratio, nq_spot_out) para escalar QQQ → NQ."""
+    ratio = RATIO_NDX_QQQ_FALLBACK
+    nq_spot_out = spot_qqq * ratio
+    log.debug("get_nq_ratio: ratio=%.4f  nq_spot=%.2f", ratio, nq_spot_out)
+    return ratio, nq_spot_out
+
+
+def scale_levels_to_nq(levels_qqq: dict, spot_qqq: float, ratio: float) -> dict:
+    """Escala campos de preço do QQQ para a escala NQ Rithmic.
+
+    Retorna NOVO dict — nunca modifica o original.
+    """
+    PRICE_FIELDS = {
+        "zero_gamma", "z_mlgamma", "z_msgamma", "o_mlgamma", "o_msgamma",
+        "zero_mcall", "zero_mput", "one_mcall", "one_mput",
+        "mpos_vol", "mneg_vol", "mpos_oi", "mneg_oi",
+        "call_wall_vol", "put_wall_vol", "call_wall_oi", "put_wall_oi",
+        "gamma_flip_dinamico", "vol_trigger", "vol_attack",
+        "gex_call_max", "gex_put_max",
+        "gamma_pos_oi", "gamma_neg_oi", "gamma_pos_vol", "gamma_neg_vol",
+        "delta_pos_oi", "delta_neg_oi", "delta_pos_vol", "delta_neg_vol",
+    }
+
+    out = dict(levels_qqq)
+    for field in PRICE_FIELDS:
+        if field in out and out[field]:
+            out[field] = float(out[field]) * ratio
+
+    out["state_zero_gamma"]  = out.get("zero_gamma", 0.0)
+    out["state_mpos_vol"]    = out.get("mpos_vol",   0.0)
+    out["state_mneg_vol"]    = out.get("mneg_vol",   0.0)
+    out["state_net_gex_vol"] = out.get("net_gex_vol", 0.0)
+
+    return out
+
+
+# ===========================================================================
+# CAMADA 5 — VALIDAÇÃO (reaproveitado)
+# ===========================================================================
+
+
+def validate_output(ticker_id: str, levels: dict, spot_out: float) -> list[str]:
+    """Valida níveis calculados. Retorna lista de warnings (nunca lança exceção)."""
+    warnings: list[str] = []
+
+    if ticker_id == "NQ_NDX":
+        if not (25_000 <= spot_out <= 35_000):
+            warnings.append(
+                f"[{ticker_id}] spot_out={spot_out:.2f} fora do range 25000-35000"
+            )
+        if levels.get("o_mlgamma") and levels.get("z_mlgamma"):
+            if abs(float(levels["o_mlgamma"]) - float(levels["z_mlgamma"])) < 1e-6:
+                warnings.append(
+                    f"[{ticker_id}] o_mlgamma == z_mlgamma={levels['z_mlgamma']:.2f}"
+                )
+
+    zero_gamma = float(levels.get("zero_gamma", 0) or 0)
+    if spot_out > 0 and zero_gamma > 0:
+        pct = abs(zero_gamma - spot_out) / spot_out
+        if pct > 0.08:
+            warnings.append(
+                f"[{ticker_id}] zero_gamma={zero_gamma:.2f} fora de ±8% "
+                f"do spot_out={spot_out:.2f} (desvio={pct:.1%})"
+            )
+
+    zgr = float(levels.get("zgr", 0) or 0)
+    if abs(zgr) > 5_000:
+        warnings.append(f"[{ticker_id}] |zgr|={abs(zgr):.1f} > 5000")
+
+    zcvr = float(levels.get("zcvr", 0) or 0)
+    if abs(zcvr) > 20_000:
+        warnings.append(f"[{ticker_id}] |zcvr|={abs(zcvr):.1f} > 20000")
+
+    gexoflow = float(levels.get("gexoflow", 0) or 0)
+    if abs(gexoflow) > 500:
+        warnings.append(f"[{ticker_id}] |gexoflow|={abs(gexoflow):.1f} > 500")
+
+    for w in warnings:
+        log.warning("validate_output: %s", w)
+
+    return warnings
+
+
+# ===========================================================================
+# CAMADA 6 — SAÍDA (CSV + DATASET)
+# ===========================================================================
+
+
+def write_csv(
+    ticker_id: str,
+    levels: dict,
+    flow: dict,
+    spot_out: float,
+    df_raw: pd.DataFrame | None,
+    greeks: dict,
+) -> None:
+    """Escreve uma linha no CSV do ticker e mantém MAX_CSV_ROWS.
+
+    Args:
+        ticker_id: "QQQ" ou "NQ_NDX".
+        levels: Dict de levels (já escalados para NQ se aplicável).
+        flow: Dict de flows do FlowCalculator.
+        spot_out: Spot na escala de saída.
+        df_raw: Chain normalizada (para min_dte, sec_min_dte).
+        greeks: Dict de second-order greeks.
+    """
+    global _written_ts_cache
+
+    ts = int(time.time())
+    dt_str = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+    date_str = datetime.now().strftime("%Y-%m-%d")
+
+    # Anti-duplicata
+    cache_key = f"{ticker_id}_{ts}"
+    if cache_key in _written_ts_cache:
+        log.debug("write_csv: duplicata ignorada (%s)", cache_key)
+        return
+    _written_ts_cache.add(cache_key)
+    if len(_written_ts_cache) > 5000:
+        _written_ts_cache = set(list(_written_ts_cache)[-3000:])
+
+    # Extrair min_dte e sec_min_dte
+    min_dte: float = 0.0
+    sec_min_dte: float = 0.0
+    if df_raw is not None and "dte" in df_raw.columns:
+        try:
+            sorted_dtes = sorted(df_raw["dte"].dropna().unique())
+            min_dte = float(sorted_dtes[0]) if len(sorted_dtes) > 0 else 0.0
+            sec_min_dte = float(sorted_dtes[1]) if len(sorted_dtes) > 1 else min_dte
+        except Exception:
+            pass
+
+    def _f(v: object, decimals: int = 2) -> str:
+        try:
+            return str(round(float(v), decimals))
+        except (TypeError, ValueError):
+            return "0"
+
+    row = {
+        "timestamp":        str(ts),
+        "datetime":         dt_str,
+        "date":             date_str,
+        "ticker":           ticker_id,
+        "spot":             _f(spot_out),
+        "z_mlgamma":        _f(levels.get("z_mlgamma", 0)),
+        "z_msgamma":        _f(levels.get("z_msgamma", 0)),
+        "o_mlgamma":        _f(levels.get("o_mlgamma", 0)),
+        "o_msgamma":        _f(levels.get("o_msgamma", 0)),
+        "zero_mcall":       _f(levels.get("zero_mcall", 0)),
+        "zero_mput":        _f(levels.get("zero_mput", 0)),
+        "one_mcall":        _f(levels.get("one_mcall", 0)),
+        "one_mput":         _f(levels.get("one_mput", 0)),
+        "zgr":              _f(flow.get("zgr", 0)),
+        "ogr":              _f(flow.get("ogr", 0)),
+        "zcvr":             _f(flow.get("zcvr", 0)),
+        "ocvr":             _f(flow.get("ocvr", 0)),
+        "dexoflow":         _f(flow.get("dexoflow", 0)),
+        "one_dexoflow":     "0",
+        "gexoflow":         _f(flow.get("gexoflow", 0)),
+        "one_gexoflow":     "0",
+        "cvroflow":         _f(flow.get("cvroflow", 0)),
+        "one_cvroflow":     "0",
+        "zero_gamma":       _f(levels.get("zero_gamma", 0)),
+        "mpos_vol":         _f(levels.get("mpos_vol", levels.get("z_mlgamma", 0))),
+        "mpos_oi":          _f(levels.get("mpos_oi", 0)),
+        "mneg_vol":         _f(levels.get("mneg_vol", levels.get("z_msgamma", 0))),
+        "mneg_oi":          _f(levels.get("mneg_oi", 0)),
+        "net_gex_vol":      _f(levels.get("net_gex_vol", 0)),
+        "state_zero_gamma": _f(levels.get("zero_gamma", 0)),
+        "state_mpos_vol":   _f(levels.get("mpos_vol", levels.get("z_mlgamma", 0))),
+        "state_mneg_vol":   _f(levels.get("mneg_vol", levels.get("z_msgamma", 0))),
+        "state_net_gex_vol":_f(levels.get("net_gex_vol", 0)),
+        "agg_dex":          _f(levels.get("agg_call_dex", 0) + levels.get("agg_put_dex", 0)),
+        "agg_call_dex":     _f(levels.get("agg_call_dex", 0)),
+        "agg_put_dex":      _f(levels.get("agg_put_dex", 0)),
+        "one_agg_dex":      _f(levels.get("one_agg_call_dex", 0) + levels.get("one_agg_put_dex", 0)),
+        "one_agg_call_dex": _f(levels.get("one_agg_call_dex", 0)),
+        "one_agg_put_dex":  _f(levels.get("one_agg_put_dex", 0)),
+        "net_dex":          _f(levels.get("net_dex", 0)),
+        "net_call_dex":     _f(levels.get("net_call_dex", 0)),
+        "net_put_dex":      _f(levels.get("net_put_dex", 0)),
+        "one_net_dex":      _f(levels.get("one_net_dex", 0)),
+        "one_net_call_dex": _f(levels.get("one_net_call_dex", 0)),
+        "one_net_put_dex":  _f(levels.get("one_net_put_dex", 0)),
+        "min_dte":          _f(min_dte, 0),
+        "sec_min_dte":      _f(sec_min_dte, 0),
+        "zvanna":           _f(greeks.get("zvanna", 0) if greeks else 0),
+        "ovanna":           _f(greeks.get("ovanna", 0) if greeks else 0),
+        "zcharm":           _f(greeks.get("zcharm", 0) if greeks else 0),
+        "ocharm":           _f(greeks.get("ocharm", 0) if greeks else 0),
+    }
+
+    # Escrever no CSV com retry
+    csv_path = os.path.join(CSV_DIR, f"{ticker_id}.csv")
+    for attempt in range(3):
+        try:
+            file_exists = os.path.exists(csv_path) and os.path.getsize(csv_path) > 0
+            with open(csv_path, "a", newline="", encoding="utf-8") as fh:
+                writer = csv_module.DictWriter(fh, fieldnames=CSV_HEADER)
+                if not file_exists:
+                    writer.writeheader()
+                writer.writerow(row)
+            break
+        except PermissionError:
+            if attempt < 2:
+                time.sleep(0.1)
+            else:
+                log.error("write_csv: PermissionError após 3 tentativas — %s", csv_path)
+
+    # Truncar CSV se ultrapassar MAX_CSV_ROWS
+    try:
+        if os.path.exists(csv_path):
+            with open(csv_path, "r", encoding="utf-8") as fh:
+                lines = fh.readlines()
+            if len(lines) > MAX_CSV_ROWS + 1:
+                header = lines[0]
+                keep = lines[-MAX_CSV_ROWS:]
+                with open(csv_path, "w", encoding="utf-8") as fh:
+                    fh.write(header)
+                    fh.writelines(keep)
+    except Exception as exc:
+        log.warning("write_csv: erro ao truncar CSV (%s): %s", ticker_id, exc)
+
+    # Atualizar dataset
+    cm_data_zero = {
+        "timestamp": str(ts), "ticker": ticker_id, "period": "zero",
+        "spot": _f(spot_out),
+        "zero_gamma":  _f(levels.get("zero_gamma", 0)),
+        "mpos_vol":    _f(levels.get("mpos_vol", levels.get("z_mlgamma", 0))),
+        "mpos_oi":     _f(levels.get("call_wall_oi", 0)),
+        "mneg_vol":    _f(levels.get("mneg_vol", levels.get("z_msgamma", 0))),
+        "mneg_oi":     _f(levels.get("put_wall_oi", 0)),
+        "net_gex_vol": _f(levels.get("net_gex", 0)),
+        "net_gex_oi":  _f(levels.get("net_gex_oi", levels.get("net_gex", 0))),
+    }
+    cm_data_full = {
+        "timestamp": str(ts), "ticker": ticker_id, "period": "full",
+        "spot": _f(spot_out),
+        "zero_gamma":  _f(levels.get("zero_gamma", 0)),
+        "mpos_vol":    _f(levels.get("mpos_vol", levels.get("o_mlgamma", 0))),
+        "mpos_oi":     _f(levels.get("one_mcall", 0)),
+        "mneg_vol":    _f(levels.get("mneg_vol", levels.get("o_msgamma", 0))),
+        "mneg_oi":     _f(levels.get("one_mput", 0)),
+        "net_gex_vol": _f(levels.get("net_gex", 0)),
+        "net_gex_oi":  _f(levels.get("net_gex_oi", levels.get("net_gex", 0))),
+    }
+    sm_data_zero = {
+        "timestamp": str(ts), "ticker": ticker_id, "period": "zero",
+        "spot": _f(spot_out),
+        "zero_gamma":  _f(levels.get("zero_gamma", 0)),
+        "mpos_vol":    _f(levels.get("mpos_vol", levels.get("z_mlgamma", 0))),
+        "mneg_vol":    _f(levels.get("mneg_vol", levels.get("z_msgamma", 0))),
+        "net_gex_vol": _f(levels.get("net_gex", 0)),
+    }
+    sm_data_full = {
+        "timestamp": str(ts), "ticker": ticker_id, "period": "full",
+        "spot": _f(spot_out),
+        "zero_gamma":  _f(levels.get("zero_gamma", 0)),
+        "mpos_vol":    _f(levels.get("mpos_vol", levels.get("o_mlgamma", 0))),
+        "mneg_vol":    _f(levels.get("mneg_vol", levels.get("o_msgamma", 0))),
+        "net_gex_vol": _f(levels.get("net_gex", 0)),
+    }
+
+    update_dataset(
+        ticker_id, row,
+        [cm_data_zero, cm_data_full],
+        [sm_data_zero, sm_data_full],
+    )
+    log.info("write_csv: OK  ticker=%s  spot=%.2f  zero_gamma=%s",
+             ticker_id, spot_out, row["zero_gamma"])
+
+
+def update_dataset(
+    ticker_id: str,
+    of_data: dict,
+    cm_data: dict | list[dict],
+    sm_data: dict | list[dict],
+    cs_data: list[dict] | None = None,
+    gs_data: list[dict] | None = None,
+) -> None:
+    """Atualiza dataset em memória (thread-safe).
+
+    Args:
+        ticker_id: "QQQ" ou "NQ_NDX".
+        of_data: Record de orderflow.
+        cm_data: Record(s) de classic_majors (zero + full).
+        sm_data: Record(s) de state_majors (zero + full).
+        cs_data: Lista de records de chain_strikes (NOVO).
+        gs_data: Lista de records de greeks_strikes (NOVO).
+    """
+    _MAX_DATASET_ROWS = 1000
+
+    cm_records = cm_data if isinstance(cm_data, list) else [cm_data]
+    sm_records = sm_data if isinstance(sm_data, list) else [sm_data]
+
+    with data_lock:
+        for table, records in (
+            ("orderflow",      [of_data]),
+            ("classic_majors", cm_records),
+            ("state_majors",   sm_records),
+            ("chain_strikes",  cs_data or []),
+            ("greeks_strikes", gs_data or []),
+        ):
+            dataset[table].extend(records)
+            if len(dataset[table]) > _MAX_DATASET_ROWS:
+                dataset[table] = dataset[table][-_MAX_DATASET_ROWS:]
+
+
+def update_sample_gamma_csv() -> None:
+    """Grava sample_gamma_levels.csv concatenando NQ_NDX.csv + QQQ.csv."""
+    ndx_src = os.path.join(CSV_DIR, "NQ_NDX.csv")
+    qqq_src = os.path.join(CSV_DIR, "QQQ.csv")
+    target  = os.path.join(CSV_DIR, "sample_gamma_levels.csv")
+    tmp_path = target + ".tmp"
+
+    if not os.path.exists(ndx_src):
+        log.warning("update_sample_gamma_csv: NQ_NDX.csv não encontrado — skip")
+        return
+
+    for attempt in range(3):
+        try:
+            with open(ndx_src, "r", encoding="utf-8") as fn:
+                ndx_lines = fn.readlines()
+
+            qqq_lines: list[str] = []
+            if os.path.exists(qqq_src):
+                with open(qqq_src, "r", encoding="utf-8") as fq:
+                    qqq_lines = fq.readlines()
+
+            with open(tmp_path, "w", encoding="utf-8") as ft:
+                ft.writelines(ndx_lines)
+                if len(qqq_lines) > 1:
+                    ft.writelines(qqq_lines[1:])
+
+            os.replace(tmp_path, target)
+            return
+        except PermissionError:
+            if attempt < 2:
+                time.sleep(0.1)
+            else:
+                log.error("update_sample_gamma_csv: PermissionError após 3 tentativas")
+        except Exception as exc:
+            log.error("update_sample_gamma_csv: erro inesperado: %s", exc)
+            return
+
+
+# ===========================================================================
+# CAMADA 7 — SERVIDOR HTTP
+# ===========================================================================
+
+
+class CBOEServerHandler(BaseHTTPRequestHandler):
+    """Handler HTTP — implementa endpoints da SPEC.md §9."""
+
+    def do_GET(self) -> None:
+        parsed = urlparse(self.path)
+        params = parse_qs(parsed.query)
+        action = params.get("action", [""])[0]
+
+        if action == "validate":
+            self._handle_validate()
+        elif action == "data":
+            self._handle_data(params)
+        elif action == "poll":
+            self._handle_poll(params)
+        elif action == "reload":
+            self._handle_reload()
+        else:
+            self._send_error_json(f"Unknown action: {action!r}", status=400)
+
+    def _handle_validate(self) -> None:
+        self._send_json({"status": "ok", "license_key": "local"})
+
+    def _handle_data(self, params: dict) -> None:
+        tables_param = params.get("tables", [""])[0]
+        requested = [t.strip() for t in tables_param.split(",") if t.strip()]
+        ticker_filter = params.get("ticker", [""])[0].strip()
+        last_n = int(params.get("last", ["0"])[0] or 0)
+
+        with data_lock:
+            response: dict = {"status": "ok"}
+            for table in requested:
+                if table not in dataset:
+                    response[table] = []
+                    continue
+                rows = list(dataset[table])
+                if ticker_filter:
+                    rows = [r for r in rows if r.get("ticker", "") == ticker_filter]
+                if last_n > 0:
+                    rows = rows[-last_n:]
+                response[table] = rows
+
+        self._send_json(response)
+
+    def _handle_poll(self, params: dict) -> None:
+        since_ts = int(params.get("since_ts", ["0"])[0] or 0)
+        tables_param = params.get("tables", [""])[0]
+        requested = [t.strip() for t in tables_param.split(",") if t.strip()]
+        ticker_filter = params.get("ticker", [""])[0].strip()
+
+        with data_lock:
+            response: dict = {}
+            for table in requested:
+                if table not in dataset:
+                    response[table] = []
+                    continue
+                filtered = [
+                    r for r in dataset[table]
+                    if int(r.get("timestamp", 0)) > since_ts
+                ]
+                if ticker_filter:
+                    filtered = [r for r in filtered if r.get("ticker", "") == ticker_filter]
+                response[table] = filtered
+
+        self._send_json(response)
+
+    def _handle_reload(self) -> None:
+        global _force_reload
+        _force_reload = True
+        log.info("HTTP reload: re-fetch forçado no próximo ciclo")
+        self._send_json({"status": "ok", "message": "reload scheduled"})
+
+    def _send_json(self, payload: object, status: int = 200) -> None:
+        body = json.dumps(payload).encode("utf-8")
+        self.send_response(status)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(body)))
+        self.send_header("Access-Control-Allow-Origin", "*")
+        self.end_headers()
+        self.wfile.write(body)
+
+    def _send_error_json(self, message: str, status: int = 400) -> None:
+        self._send_json({"status": "error", "message": message}, status=status)
+
+    def log_message(self, format: str, *args) -> None:
+        log.debug("HTTP %s", format % args)
+
+
+# ===========================================================================
+# LOOP PRINCIPAL
+# ===========================================================================
+
+_force_reload: bool = False
+
+
+def fetch_and_write() -> None:
+    """Loop principal: busca chain CBOE, calcula GEX/DEX, grava CSV e dataset.
+
+    Fluxo por ciclo (a implementar nas fases seguintes):
+        1. fetch_cboe_chain("QQQ") → (df_raw, spot_qqq)
+        2. prepare_chain(df_raw, spot_qqq) → df
+        3. calc_dex_levels(df, spot_qqq, dte_filter=0) → dex_0dte
+        4. calc_gex_levels(df, spot_qqq, dte_filter=0) → levels_0dte
+        5. calc_overnight_levels(df, spot_qqq) → levels_o
+        6. FlowCalculator.update(df, spot_qqq) → flow
+        7. calc_second_order_greeks(df, spot_qqq) → greeks
+        8. Merge: levels = {**levels_0dte, **levels_o, **dex_0dte}
+        9. write_csv("QQQ", levels, flow, spot_qqq, df, greeks)
+        10. Gerar chain_strikes e greeks_strikes para QQQ
+        11. scale_levels_to_nq + write_csv("NQ_NDX") + chain_strikes NQ
+        12. update_sample_gamma_csv()
+    """
+    global last_timestamp, _force_reload
+
+    _qqq_cache: dict = {
+        "levels": None, "spot": None, "flow": None, "greeks": None,
+    }
+    flow_calc: dict = {
+        "QQQ":    FlowCalculator(),
+        "NQ_NDX": FlowCalculator(),
+    }
+
+    log.info("fetch_and_write: iniciando loop (refresh=%ds)", DEFAULT_REFRESH)
+
+    while True:
+        if not _force_reload:
+            time.sleep(DEFAULT_REFRESH)
+        _force_reload = False
+
+        try:
+            # ── QQQ ───────────────────────────────────────────────────────
+            try:
+                df_raw_qqq, spot_qqq = fetch_cboe_chain("QQQ")
+                df_qqq = prepare_chain(df_raw_qqq, spot_qqq)
+
+                if spot_qqq < 100:
+                    log.warning("QQQ spot=%.2f inválido — ciclo ignorado", spot_qqq)
+                    continue
+
+                # >>> CÁLCULOS (stubs até implementação nas fases seguintes) <<<
+                dex_0dte = calc_dex_levels(df_qqq, spot_qqq, dte_filter=0)
+                levels_z = calc_gex_levels(df_qqq, spot_qqq, dte_filter=0)
+                levels_o = calc_overnight_levels(df_qqq, spot_qqq)
+                flow_qqq = flow_calc["QQQ"].update(df_qqq, spot_qqq)
+                greeks_qqq = calc_second_order_greeks(df_qqq, spot_qqq)
+
+                # Merge
+                levels_qqq = {
+                    **levels_z,
+                    **dex_0dte,
+                    "o_mlgamma": levels_o.get("o_mlgamma", 0),
+                    "o_msgamma": levels_o.get("o_msgamma", 0),
+                    "one_mcall": levels_o.get("one_mcall", 0),
+                    "one_mput":  levels_o.get("one_mput", 0),
+                    "one_agg_call_dex": levels_o.get("one_agg_call_dex", 0),
+                    "one_agg_put_dex":  levels_o.get("one_agg_put_dex", 0),
+                    "one_agg_dex":      levels_o.get("one_agg_dex", 0),
+                    "one_net_dex":      levels_o.get("one_net_dex", 0),
+                    "one_net_call_dex": levels_o.get("one_net_call_dex", 0),
+                    "one_net_put_dex":  levels_o.get("one_net_put_dex", 0),
+                }
+
+                validate_output("QQQ", levels_qqq, spot_qqq)
+
+                write_csv("QQQ", levels_qqq, flow_qqq, spot_qqq, df_qqq, greeks_qqq)
+
+                # TODO: Gerar chain_strikes + greeks_strikes para QQQ (Fases 6-7)
+
+                _qqq_cache["levels"] = dict(levels_qqq)
+                _qqq_cache["spot"]   = spot_qqq
+                _qqq_cache["flow"]   = dict(flow_qqq)
+                _qqq_cache["greeks"] = dict(greeks_qqq) if greeks_qqq else {}
+
+                log.info(
+                    "QQQ: spot=%.2f  zero_gamma=%.2f  z_mlg=%.0f  z_msg=%.0f  "
+                    "o_mlg=%.0f  zgr=%.1f  zcvr=%.1f",
+                    spot_qqq,
+                    levels_qqq.get("zero_gamma", 0),
+                    levels_qqq.get("z_mlgamma", 0),
+                    levels_qqq.get("z_msgamma", 0),
+                    levels_qqq.get("o_mlgamma", 0),
+                    flow_qqq.get("zgr", 0),
+                    flow_qqq.get("zcvr", 0),
+                )
+
+            except Exception as exc:
+                log.warning("fetch_and_write: erro no ciclo QQQ: %s", exc)
+
+            # ── NQ_NDX ────────────────────────────────────────────────────
+            if _qqq_cache["levels"] is not None and _qqq_cache["spot"] is not None:
+                try:
+                    spot_qqq_cached = _qqq_cache["spot"]
+                    ratio, nq_spot_out = get_nq_ratio(spot_qqq_cached)
+
+                    levels_nq = scale_levels_to_nq(
+                        _qqq_cache["levels"], spot_qqq_cached, ratio
+                    )
+                    flow_nq   = dict(_qqq_cache["flow"])
+                    greeks_nq = dict(_qqq_cache["greeks"])
+
+                    validate_output("NQ_NDX", levels_nq, nq_spot_out)
+
+                    write_csv("NQ_NDX", levels_nq, flow_nq, nq_spot_out, None, greeks_nq)
+
+                    # TODO: Gerar chain_strikes + greeks_strikes para NQ_NDX (Fases 6-7)
+
+                    log.info(
+                        "NQ_NDX: spot=%.0f  ratio=%.4f  zero_gamma=%.0f",
+                        nq_spot_out, ratio, levels_nq.get("zero_gamma", 0),
+                    )
+
+                except Exception as exc:
+                    log.warning("fetch_and_write: erro no ciclo NQ_NDX: %s", exc)
+
+            # ── MERGE ─────────────────────────────────────────────────────
+            try:
+                update_sample_gamma_csv()
+            except Exception as exc:
+                log.warning("fetch_and_write: erro em update_sample_gamma_csv: %s", exc)
+
+            with data_lock:
+                last_timestamp = int(time.time())
+
+        except Exception as exc:
+            log.error("fetch_and_write: erro inesperado no loop: %s", exc)
+
+
+def main() -> None:
+    """Entry point do servidor."""
+    global DEFAULT_REFRESH, RATIO_NDX_QQQ_FALLBACK
+
+    parser = argparse.ArgumentParser(
+        description="cboe_server_v2 — RTI-Local GEX/DEX Server (v3.0)",
+        formatter_class=argparse.ArgumentDefaultsHelpFormatter,
+    )
+    parser.add_argument("--port", type=int, default=DEFAULT_PORT, help="Porta HTTP")
+    parser.add_argument("--refresh", type=int, default=DEFAULT_REFRESH,
+                        help="Intervalo entre ciclos (segundos)")
+    parser.add_argument("--ratio", type=float, default=None,
+                        help=f"Override do ratio QQQ→NQ (padrão: {RATIO_NDX_QQQ_FALLBACK})")
+    args = parser.parse_args()
+
+    DEFAULT_REFRESH = args.refresh
+    if args.ratio is not None:
+        RATIO_NDX_QQQ_FALLBACK = args.ratio
+        log.info("Ratio override: %.4f", RATIO_NDX_QQQ_FALLBACK)
+
+    os.makedirs(CSV_DIR, exist_ok=True)
+    log.info("CSV_DIR: %s", CSV_DIR)
+    log.info("RATIO_NDX_QQQ_FALLBACK: %.4f", RATIO_NDX_QQQ_FALLBACK)
+
+    # Pré-carregamento de histórico do dia
+    from collections import Counter
+    today = datetime.now().strftime("%Y-%m-%d")
+
+    for ticker_id in ("NQ_NDX", "QQQ"):
+        csv_path = os.path.join(CSV_DIR, f"{ticker_id}.csv")
+        if not os.path.exists(csv_path):
+            continue
+        try:
+            with open(csv_path, "r", encoding="utf-8") as fh:
+                reader = csv_module.DictReader(fh)
+                rows = list(reader)
+
+            rows_today = [r for r in rows if r.get("date", "") == today]
+            rows_old   = [r for r in rows if r.get("date", "") != today]
+
+            if rows_old:
+                log.info("main: %s — descartando %d linhas antigas", ticker_id, len(rows_old))
+                try:
+                    fieldnames = list(rows_today[0].keys()) if rows_today else CSV_HEADER
+                    with open(csv_path, "w", newline="", encoding="utf-8") as fh:
+                        writer = csv_module.DictWriter(fh, fieldnames=fieldnames)
+                        writer.writeheader()
+                        writer.writerows(rows_today)
+                except Exception as exc:
+                    log.warning("main: erro ao reescrever %s: %s", ticker_id, exc)
+
+            rows = rows_today
+            date_counts: Counter = Counter(r.get("date", "") for r in rows if r.get("date"))
+            trade_date = today if today in date_counts else (
+                max(date_counts.keys(), key=lambda d: date_counts[d]) if date_counts else today
+            )
+
+            loaded = 0
+            with data_lock:
+                for row in rows:
+                    if row.get("date", "") != trade_date:
+                        continue
+                    ts = row.get("timestamp", "")
+                    if not ts:
+                        continue
+                    _written_ts_cache.add(f"{ticker_id}_{ts}")
+
+                    of_data = {k: row.get(k, "0") for k in CSV_HEADER}
+                    of_data["ticker"] = ticker_id
+                    cm_data = {
+                        "timestamp": ts, "ticker": ticker_id,
+                        "spot": row.get("spot", "0"),
+                        "zero_gamma": row.get("zero_gamma", "0"),
+                        "mpos_vol": row.get("mpos_vol", "0"),
+                        "mpos_oi": row.get("mpos_oi", "0"),
+                        "mneg_vol": row.get("mneg_vol", "0"),
+                        "mneg_oi": row.get("mneg_oi", "0"),
+                        "net_gex_vol": row.get("net_gex_vol", "0"),
+                        "net_gex_oi": row.get("net_gex_oi", "0"),
+                    }
+                    sm_data = {
+                        "timestamp": ts, "ticker": ticker_id,
+                        "spot": row.get("spot", "0"),
+                        "zero_gamma": row.get("zero_gamma", "0"),
+                        "mpos_vol": row.get("mpos_vol", "0"),
+                        "mneg_vol": row.get("mneg_vol", "0"),
+                        "net_gex_vol": row.get("net_gex_vol", "0"),
+                    }
+                    dataset["orderflow"].append(of_data)
+                    dataset["classic_majors"].append(cm_data)
+                    dataset["state_majors"].append(sm_data)
+                    loaded += 1
+
+            log.info("main: %s — %d records pré-carregados (data=%s)", ticker_id, loaded, trade_date)
+        except Exception as exc:
+            log.warning("main: erro ao pré-carregar %s: %s", ticker_id, exc)
+
+    # Iniciar thread de fetch
+    fetch_thread = threading.Thread(
+        target=fetch_and_write, name="fetch_and_write", daemon=True,
+    )
+    fetch_thread.start()
+    log.info("Thread fetch_and_write iniciada (refresh=%ds)", DEFAULT_REFRESH)
+
+    # Subir HTTP server
+    server_address = ("127.0.0.1", args.port)
+    httpd = HTTPServer(server_address, CBOEServerHandler)
+    log.info("Servidor HTTP em http://%s:%d/indicator-api", *server_address)
+    log.info("Endpoints disponíveis:")
+    log.info("  GET /indicator-api?action=validate")
+    log.info("  GET /indicator-api?action=data&tables=orderflow&ticker=QQQ")
+    log.info("  GET /indicator-api?action=data&tables=classic_majors&ticker=NQ_NDX")
+    log.info("  GET /indicator-api?action=poll&since_ts=X&tables=orderflow,classic_majors,state_majors,chain_strikes,greeks_strikes")
+    log.info("  GET /indicator-api?action=reload")
+    log.info("Pressione Ctrl+C para encerrar.")
+
+    try:
+        httpd.serve_forever()
+    except KeyboardInterrupt:
+        log.info("Servidor encerrado pelo usuário.")
+        httpd.server_close()
+
+
+if __name__ == "__main__":
+    main()

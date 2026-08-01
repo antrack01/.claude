@@ -1,0 +1,714 @@
+============================================================================================================================================
+EXTRACAO COMPLETA DOS ULTIMOS 10 CAPTURES action=data
+============================================================================================================================================
+
+========================================================================================================================
+FILE: indicator_api_action_data_hwid_5726A462E46742B7_license_key_1784214971326_8a96faf4.json
+Datetime: 2026-07-16T15:16:11.326597+00:00
+Orderflow items: 2024
+
+  *** LATEST NQ_NDX ORDERFLOW ***
+  id=21974528, timestamp=1784214946, datetime=2026-07-16 15:15:46
+  ticker=NQ_NDX, spot=29351.89
+  zgr: -513.56
+  gexoflow: 0.0
+  dexoflow: 0.0
+  zcvr: -2846.51
+  cvroflow: 0.02
+  z_mlgamma: 29360.58
+  z_msgamma: 29611.14
+  o_mlgamma: 29290.98
+  o_msgamma: 29491.66
+  zero_mcall: 29611.3
+  zero_mput: 29166.38
+  one_mcall: 29521.3
+  one_mput: 29291.3
+  one_dexoflow: 0.0
+  one_gexoflow: 0.0
+  one_cvroflow: 0.0
+  agg_dex: 285.3
+  one_agg_dex: 173.11
+  net_dex: 617.48
+  one_net_dex: 207.82
+  zvanna: -146.54
+  ovanna: 33.23
+  zcharm: -14.29
+  ocharm: 0.78
+  ogr: -167.97
+  ocvr: -488.49
+
+  *** ITEMS WITH NON-ZERO one_* FLOWS (1747) ***
+    id=21962225, ticker=NQ_NDX, spot=29614.19, datetime=2026-07-15 15:44:49, vals={'one_gexoflow': -0.01, 'one_cvroflow': -0.05}
+    id=21962235, ticker=NQ_NDX, spot=29610.12, datetime=2026-07-15 15:45:08, vals={'one_dexoflow': -0.07, 'one_gexoflow': 0.18, 'one_cvroflow': -0.17}
+    id=21962240, ticker=NQ_NDX, spot=29604.62, datetime=2026-07-15 15:45:17, vals={'one_gexoflow': 0.01, 'one_cvroflow': 0.02}
+    id=21962250, ticker=NQ_NDX, spot=29606.1, datetime=2026-07-15 15:45:35, vals={'one_gexoflow': -0.02, 'one_cvroflow': -0.05}
+    id=21962255, ticker=NQ_NDX, spot=29601.35, datetime=2026-07-15 15:45:44, vals={'one_gexoflow': 0.03, 'one_cvroflow': 0.08}
+    id=21962260, ticker=NQ_NDX, spot=29601.15, datetime=2026-07-15 15:45:54, vals={'one_cvroflow': -0.01}
+    id=21962265, ticker=NQ_NDX, spot=29601.1, datetime=2026-07-15 15:46:04, vals={'one_cvroflow': 0.01}
+    id=21962270, ticker=NQ_NDX, spot=29592.81, datetime=2026-07-15 15:46:13, vals={'one_gexoflow': 0.01, 'one_cvroflow': 0.02}
+    id=21962275, ticker=NQ_NDX, spot=29590.49, datetime=2026-07-15 15:46:30, vals={'one_cvroflow': -0.01}
+    id=21962280, ticker=NQ_NDX, spot=29591.05, datetime=2026-07-15 15:46:39, vals={'one_gexoflow': -0.02, 'one_cvroflow': -0.05}
+    ... and 1737 more
+
+  *** CHAIN_STRIKES (5 items) ***
+    chain_type=classic, period=full, spot=29352.03, zero_gamma=29398.08
+    major_pos_vol=29491.3, major_neg_vol=29191.3, sum_gex_vol=-2326.635, sum_gex_oi=-2619.357
+    strikes_json: first 3 of 9062 strikes
+      [
+      [
+      2
+    chain_type=state, period=zero, spot=29352.03, zero_gamma=0.0
+    major_pos_vol=29611.3, major_neg_vol=29166.38, sum_gex_vol=-475.439, sum_gex_oi=0.0
+    strikes_json: first 3 of 7822 strikes
+      [
+      [
+      2
+    chain_type=state, period=full, spot=29352.03, zero_gamma=0.0
+    major_pos_vol=29611.3, major_neg_vol=29166.38, sum_gex_vol=-627.547, sum_gex_oi=0.0
+    strikes_json: first 3 of 7923 strikes
+      [
+      [
+      2
+    chain_type=classic, period=zero, spot=29351.89, zero_gamma=29470.76
+    major_pos_vol=29491.3, major_neg_vol=29191.3, sum_gex_vol=-2092.745, sum_gex_oi=-1943.712
+    strikes_json: first 3 of 8945 strikes
+      [
+      [
+      2
+    chain_type=classic, period=full, spot=29364.38, zero_gamma=29406.33
+    major_pos_vol=29491.3, major_neg_vol=29191.3, sum_gex_vol=-2374.739, sum_gex_oi=-2669.015
+    strikes_json: first 3 of 9066 strikes
+      [
+      [
+      2
+
+  *** GREEKS_STRIKES (5 items) ***
+    greek_type=charm, period=zero, spot=29352.03
+    major_positive=29611.3, major_negative=29166.38, major_long_gamma=29360.58, major_short_gamma=29611.14
+    greek_type=vanna, period=zero, spot=29352.03
+    major_positive=29611.3, major_negative=29166.38, major_long_gamma=29360.58, major_short_gamma=29611.14
+    greek_type=delta, period=zero, spot=29352.03
+    major_positive=29611.3, major_negative=29166.38, major_long_gamma=29360.58, major_short_gamma=29611.14
+    greek_type=gamma, period=zero, spot=29351.89
+    major_positive=29611.3, major_negative=29166.38, major_long_gamma=29360.58, major_short_gamma=29611.14
+    greek_type=charm, period=zero, spot=29363.06
+    major_positive=29611.3, major_negative=29166.38, major_long_gamma=29361.3, major_short_gamma=29610.7
+
+========================================================================================================================
+FILE: indicator_api_action_data_hwid_5726A462E46742B7_license_key_1784214990587_231df4b2.json
+Datetime: 2026-07-16T15:16:30.587788+00:00
+Orderflow items: 2026
+
+  *** LATEST NQ_NDX ORDERFLOW ***
+  id=21974540, timestamp=1784214969, datetime=2026-07-16 15:16:09
+  ticker=NQ_NDX, spot=29342.48
+  zgr: -523.59
+  gexoflow: 0.0
+  dexoflow: -0.61
+  zcvr: -2808.02
+  cvroflow: 4.36
+  z_mlgamma: 29361.02
+  z_msgamma: 29610.42
+  o_mlgamma: 29291.42
+  o_msgamma: 29490.94
+  zero_mcall: 29611.3
+  zero_mput: 29166.38
+  one_mcall: 29521.3
+  one_mput: 29291.3
+  one_dexoflow: 0.0
+  one_gexoflow: 0.01
+  one_cvroflow: 0.03
+  agg_dex: 278.96
+  one_agg_dex: 172.96
+  net_dex: 625.22
+  one_net_dex: 207.48
+  zvanna: -125.13
+  ovanna: 38.84
+  zcharm: -12.06
+  ocharm: 0.9
+  ogr: -167.23
+  ocvr: -489.44
+
+  *** ITEMS WITH NON-ZERO one_* FLOWS (1749) ***
+    id=21962225, ticker=NQ_NDX, spot=29614.19, datetime=2026-07-15 15:44:49, vals={'one_gexoflow': -0.01, 'one_cvroflow': -0.05}
+    id=21962235, ticker=NQ_NDX, spot=29610.12, datetime=2026-07-15 15:45:08, vals={'one_dexoflow': -0.07, 'one_gexoflow': 0.18, 'one_cvroflow': -0.17}
+    id=21962240, ticker=NQ_NDX, spot=29604.62, datetime=2026-07-15 15:45:17, vals={'one_gexoflow': 0.01, 'one_cvroflow': 0.02}
+    id=21962250, ticker=NQ_NDX, spot=29606.1, datetime=2026-07-15 15:45:35, vals={'one_gexoflow': -0.02, 'one_cvroflow': -0.05}
+    id=21962255, ticker=NQ_NDX, spot=29601.35, datetime=2026-07-15 15:45:44, vals={'one_gexoflow': 0.03, 'one_cvroflow': 0.08}
+    id=21962260, ticker=NQ_NDX, spot=29601.15, datetime=2026-07-15 15:45:54, vals={'one_cvroflow': -0.01}
+    id=21962265, ticker=NQ_NDX, spot=29601.1, datetime=2026-07-15 15:46:04, vals={'one_cvroflow': 0.01}
+    id=21962270, ticker=NQ_NDX, spot=29592.81, datetime=2026-07-15 15:46:13, vals={'one_gexoflow': 0.01, 'one_cvroflow': 0.02}
+    id=21962275, ticker=NQ_NDX, spot=29590.49, datetime=2026-07-15 15:46:30, vals={'one_cvroflow': -0.01}
+    id=21962280, ticker=NQ_NDX, spot=29591.05, datetime=2026-07-15 15:46:39, vals={'one_gexoflow': -0.02, 'one_cvroflow': -0.05}
+    ... and 1739 more
+
+  *** CHAIN_STRIKES (0 items) ***
+
+  *** GREEKS_STRIKES (0 items) ***
+
+========================================================================================================================
+FILE: indicator_api_action_data_hwid_5726A462E46742B7_license_key_1784214995654_d570ebd6.json
+Datetime: 2026-07-16T15:16:35.654931+00:00
+Orderflow items: 2026
+
+  *** ITEMS WITH NON-ZERO one_* FLOWS (1878) ***
+    id=21962216, ticker=QQQ, spot=715.48, datetime=2026-07-15 15:44:31, vals={'one_dexoflow': -0.44, 'one_gexoflow': 0.37, 'one_cvroflow': 0.37}
+    id=21962221, ticker=QQQ, spot=715.45, datetime=2026-07-15 15:44:40, vals={'one_dexoflow': -0.46, 'one_gexoflow': 0.34, 'one_cvroflow': -0.36}
+    id=21962226, ticker=QQQ, spot=715.5, datetime=2026-07-15 15:44:49, vals={'one_dexoflow': 0.18, 'one_gexoflow': -0.06, 'one_cvroflow': -0.06}
+    id=21962231, ticker=QQQ, spot=715.56, datetime=2026-07-15 15:44:59, vals={'one_dexoflow': -0.05, 'one_gexoflow': 0.18, 'one_cvroflow': 0.08}
+    id=21962236, ticker=QQQ, spot=715.44, datetime=2026-07-15 15:45:09, vals={'one_dexoflow': -0.1, 'one_gexoflow': 0.22, 'one_cvroflow': -0.24}
+    id=21962241, ticker=QQQ, spot=715.31, datetime=2026-07-15 15:45:19, vals={'one_dexoflow': -1.09, 'one_gexoflow': 0.82, 'one_cvroflow': 0.77}
+    id=21962246, ticker=QQQ, spot=715.22, datetime=2026-07-15 15:45:28, vals={'one_dexoflow': 3.51, 'one_gexoflow': -2.15, 'one_cvroflow': -2.15}
+    id=21962251, ticker=QQQ, spot=715.26, datetime=2026-07-15 15:45:37, vals={'one_gexoflow': 0.01, 'one_cvroflow': -0.01}
+    id=21962256, ticker=QQQ, spot=715.2, datetime=2026-07-15 15:45:47, vals={'one_dexoflow': 0.32, 'one_gexoflow': -0.3, 'one_cvroflow': 0.22}
+    id=21962261, ticker=QQQ, spot=715.21, datetime=2026-07-15 15:45:56, vals={'one_dexoflow': 0.64, 'one_gexoflow': -0.01, 'one_cvroflow': -0.46}
+    ... and 1868 more
+
+  *** CHAIN_STRIKES (5 items) ***
+    chain_type=state, period=full, spot=709.21, zero_gamma=0.0
+    major_pos_vol=715.0, major_neg_vol=705.0, sum_gex_vol=24.063, sum_gex_oi=0.0
+    strikes_json: first 3 of 7291 strikes
+      [
+      [
+      6
+    chain_type=state, period=zero, spot=709.21, zero_gamma=0.0
+    major_pos_vol=715.0, major_neg_vol=705.0, sum_gex_vol=-85.934, sum_gex_oi=0.0
+    strikes_json: first 3 of 1268 strikes
+      [
+      [
+      6
+    chain_type=classic, period=zero, spot=709.21, zero_gamma=712.95
+    major_pos_vol=715.0, major_neg_vol=709.92, sum_gex_vol=-3767.885, sum_gex_oi=-1234.747
+    strikes_json: first 3 of 1497 strikes
+      [
+      [
+      6
+    chain_type=classic, period=full, spot=709.21, zero_gamma=712.5
+    major_pos_vol=715.0, major_neg_vol=710.0, sum_gex_vol=-4135.587, sum_gex_oi=-5669.216
+    strikes_json: first 3 of 8378 strikes
+      [
+      [
+      6
+    chain_type=state, period=full, spot=709.3, zero_gamma=0.0
+    major_pos_vol=715.0, major_neg_vol=705.0, sum_gex_vol=22.595, sum_gex_oi=0.0
+    strikes_json: first 3 of 7291 strikes
+      [
+      [
+      6
+
+  *** GREEKS_STRIKES (5 items) ***
+    greek_type=vanna, period=zero, spot=709.21
+    major_positive=715.0, major_negative=705.0, major_long_gamma=705.24, major_short_gamma=715.04
+    greek_type=delta, period=zero, spot=709.21
+    major_positive=715.0, major_negative=705.0, major_long_gamma=705.24, major_short_gamma=715.04
+    greek_type=gamma, period=zero, spot=709.21
+    major_positive=715.0, major_negative=705.0, major_long_gamma=705.24, major_short_gamma=715.04
+    greek_type=charm, period=zero, spot=709.21
+    major_positive=715.0, major_negative=705.0, major_long_gamma=705.24, major_short_gamma=715.04
+    greek_type=charm, period=zero, spot=709.3
+    major_positive=715.0, major_negative=705.0, major_long_gamma=705.52, major_short_gamma=715.18
+
+========================================================================================================================
+FILE: indicator_api_action_data_hwid_5726A462E46742B7_license_key_1784214999077_6d6df7fc.json
+Datetime: 2026-07-16T15:16:39.077459+00:00
+Orderflow items: 2026
+
+  *** LATEST NQ_NDX ORDERFLOW ***
+  id=21974540, timestamp=1784214969, datetime=2026-07-16 15:16:09
+  ticker=NQ_NDX, spot=29342.48
+  zgr: -523.59
+  gexoflow: 0.0
+  dexoflow: -0.61
+  zcvr: -2808.02
+  cvroflow: 4.36
+  z_mlgamma: 29361.02
+  z_msgamma: 29610.42
+  o_mlgamma: 29291.42
+  o_msgamma: 29490.94
+  zero_mcall: 29611.3
+  zero_mput: 29166.38
+  one_mcall: 29521.3
+  one_mput: 29291.3
+  one_dexoflow: 0.0
+  one_gexoflow: 0.01
+  one_cvroflow: 0.03
+  agg_dex: 278.96
+  one_agg_dex: 172.96
+  net_dex: 625.22
+  one_net_dex: 207.48
+  zvanna: -125.13
+  ovanna: 38.84
+  zcharm: -12.06
+  ocharm: 0.9
+  ogr: -167.23
+  ocvr: -489.44
+
+  *** ITEMS WITH NON-ZERO one_* FLOWS (1749) ***
+    id=21962225, ticker=NQ_NDX, spot=29614.19, datetime=2026-07-15 15:44:49, vals={'one_gexoflow': -0.01, 'one_cvroflow': -0.05}
+    id=21962235, ticker=NQ_NDX, spot=29610.12, datetime=2026-07-15 15:45:08, vals={'one_dexoflow': -0.07, 'one_gexoflow': 0.18, 'one_cvroflow': -0.17}
+    id=21962240, ticker=NQ_NDX, spot=29604.62, datetime=2026-07-15 15:45:17, vals={'one_gexoflow': 0.01, 'one_cvroflow': 0.02}
+    id=21962250, ticker=NQ_NDX, spot=29606.1, datetime=2026-07-15 15:45:35, vals={'one_gexoflow': -0.02, 'one_cvroflow': -0.05}
+    id=21962255, ticker=NQ_NDX, spot=29601.35, datetime=2026-07-15 15:45:44, vals={'one_gexoflow': 0.03, 'one_cvroflow': 0.08}
+    id=21962260, ticker=NQ_NDX, spot=29601.15, datetime=2026-07-15 15:45:54, vals={'one_cvroflow': -0.01}
+    id=21962265, ticker=NQ_NDX, spot=29601.1, datetime=2026-07-15 15:46:04, vals={'one_cvroflow': 0.01}
+    id=21962270, ticker=NQ_NDX, spot=29592.81, datetime=2026-07-15 15:46:13, vals={'one_gexoflow': 0.01, 'one_cvroflow': 0.02}
+    id=21962275, ticker=NQ_NDX, spot=29590.49, datetime=2026-07-15 15:46:30, vals={'one_cvroflow': -0.01}
+    id=21962280, ticker=NQ_NDX, spot=29591.05, datetime=2026-07-15 15:46:39, vals={'one_gexoflow': -0.02, 'one_cvroflow': -0.05}
+    ... and 1739 more
+
+  *** CHAIN_STRIKES (5 items) ***
+    chain_type=state, period=full, spot=29342.48, zero_gamma=0.0
+    major_pos_vol=29611.3, major_neg_vol=29166.38, sum_gex_vol=-640.899, sum_gex_oi=0.0
+    strikes_json: first 3 of 7952 strikes
+      [
+      [
+      2
+    chain_type=state, period=zero, spot=29342.48, zero_gamma=0.0
+    major_pos_vol=29611.3, major_neg_vol=29166.38, sum_gex_vol=-487.915, sum_gex_oi=0.0
+    strikes_json: first 3 of 7860 strikes
+      [
+      [
+      2
+    chain_type=classic, period=zero, spot=29342.48, zero_gamma=29470.76
+    major_pos_vol=29491.3, major_neg_vol=29191.3, sum_gex_vol=-2145.261, sum_gex_oi=-1942.089
+    strikes_json: first 3 of 8963 strikes
+      [
+      [
+      2
+    chain_type=classic, period=full, spot=29342.48, zero_gamma=29398.08
+    major_pos_vol=29491.3, major_neg_vol=29191.3, sum_gex_vol=-2381.03, sum_gex_oi=-2624.152
+    strikes_json: first 3 of 9071 strikes
+      [
+      [
+      2
+    chain_type=classic, period=zero, spot=29346.28, zero_gamma=29470.76
+    major_pos_vol=29491.3, major_neg_vol=29191.3, sum_gex_vol=-2118.54, sum_gex_oi=-1942.819
+    strikes_json: first 3 of 8923 strikes
+      [
+      [
+      2
+
+  *** GREEKS_STRIKES (5 items) ***
+    greek_type=vanna, period=zero, spot=29342.48
+    major_positive=29611.3, major_negative=29166.38, major_long_gamma=29361.02, major_short_gamma=29610.42
+    greek_type=delta, period=zero, spot=29342.48
+    major_positive=29611.3, major_negative=29166.38, major_long_gamma=29361.02, major_short_gamma=29610.42
+    greek_type=gamma, period=zero, spot=29342.48
+    major_positive=29611.3, major_negative=29166.38, major_long_gamma=29361.02, major_short_gamma=29610.42
+    greek_type=charm, period=zero, spot=29342.48
+    major_positive=29611.3, major_negative=29166.38, major_long_gamma=29361.02, major_short_gamma=29610.42
+    greek_type=charm, period=zero, spot=29346.28
+    major_positive=29611.3, major_negative=29166.38, major_long_gamma=29361.13, major_short_gamma=29610.61
+
+========================================================================================================================
+FILE: indicator_api_action_data_hwid_5726A462E46742B7_license_key_1784216014353_fb4e68b4.json
+Datetime: 2026-07-16T15:33:34.353594+00:00
+Orderflow items: 2119
+
+  *** LATEST NQ_NDX ORDERFLOW ***
+  id=21975098, timestamp=1784215998, datetime=2026-07-16 15:33:18
+  ticker=NQ_NDX, spot=29415.62
+  zgr: 231.36
+  gexoflow: 0.01
+  dexoflow: 0.0
+  zcvr: -3359.02
+  cvroflow: -0.19
+  z_mlgamma: 29475.56
+  z_msgamma: 29614.76
+  o_mlgamma: 29295.76
+  o_msgamma: 29495.28
+  zero_mcall: 29615.24
+  zero_mput: 29175.14
+  one_mcall: 29525.24
+  one_mput: 29295.24
+  one_dexoflow: 0.0
+  one_gexoflow: -0.01
+  one_cvroflow: -0.03
+  agg_dex: 246.11
+  one_agg_dex: 196.44
+  net_dex: 132.87
+  one_net_dex: 206.54
+  zvanna: -220.68
+  ovanna: -7.44
+  zcharm: -23.46
+  ocharm: -0.12
+  ogr: -170.8
+  ocvr: -542.97
+
+  *** ITEMS WITH NON-ZERO one_* FLOWS (1831) ***
+    id=21962225, ticker=NQ_NDX, spot=29614.19, datetime=2026-07-15 15:44:49, vals={'one_gexoflow': -0.01, 'one_cvroflow': -0.05}
+    id=21962235, ticker=NQ_NDX, spot=29610.12, datetime=2026-07-15 15:45:08, vals={'one_dexoflow': -0.07, 'one_gexoflow': 0.18, 'one_cvroflow': -0.17}
+    id=21962240, ticker=NQ_NDX, spot=29604.62, datetime=2026-07-15 15:45:17, vals={'one_gexoflow': 0.01, 'one_cvroflow': 0.02}
+    id=21962250, ticker=NQ_NDX, spot=29606.1, datetime=2026-07-15 15:45:35, vals={'one_gexoflow': -0.02, 'one_cvroflow': -0.05}
+    id=21962255, ticker=NQ_NDX, spot=29601.35, datetime=2026-07-15 15:45:44, vals={'one_gexoflow': 0.03, 'one_cvroflow': 0.08}
+    id=21962260, ticker=NQ_NDX, spot=29601.15, datetime=2026-07-15 15:45:54, vals={'one_cvroflow': -0.01}
+    id=21962265, ticker=NQ_NDX, spot=29601.1, datetime=2026-07-15 15:46:04, vals={'one_cvroflow': 0.01}
+    id=21962270, ticker=NQ_NDX, spot=29592.81, datetime=2026-07-15 15:46:13, vals={'one_gexoflow': 0.01, 'one_cvroflow': 0.02}
+    id=21962275, ticker=NQ_NDX, spot=29590.49, datetime=2026-07-15 15:46:30, vals={'one_cvroflow': -0.01}
+    id=21962280, ticker=NQ_NDX, spot=29591.05, datetime=2026-07-15 15:46:39, vals={'one_gexoflow': -0.02, 'one_cvroflow': -0.05}
+    ... and 1821 more
+
+  *** CHAIN_STRIKES (0 items) ***
+
+  *** GREEKS_STRIKES (0 items) ***
+
+========================================================================================================================
+FILE: indicator_api_action_data_hwid_5726A462E46742B7_license_key_1784216018519_61df22ea.json
+Datetime: 2026-07-16T15:33:38.519325+00:00
+Orderflow items: 2119
+
+  *** ITEMS WITH NON-ZERO one_* FLOWS (1969) ***
+    id=21962216, ticker=QQQ, spot=715.48, datetime=2026-07-15 15:44:31, vals={'one_dexoflow': -0.44, 'one_gexoflow': 0.37, 'one_cvroflow': 0.37}
+    id=21962221, ticker=QQQ, spot=715.45, datetime=2026-07-15 15:44:40, vals={'one_dexoflow': -0.46, 'one_gexoflow': 0.34, 'one_cvroflow': -0.36}
+    id=21962226, ticker=QQQ, spot=715.5, datetime=2026-07-15 15:44:49, vals={'one_dexoflow': 0.18, 'one_gexoflow': -0.06, 'one_cvroflow': -0.06}
+    id=21962231, ticker=QQQ, spot=715.56, datetime=2026-07-15 15:44:59, vals={'one_dexoflow': -0.05, 'one_gexoflow': 0.18, 'one_cvroflow': 0.08}
+    id=21962236, ticker=QQQ, spot=715.44, datetime=2026-07-15 15:45:09, vals={'one_dexoflow': -0.1, 'one_gexoflow': 0.22, 'one_cvroflow': -0.24}
+    id=21962241, ticker=QQQ, spot=715.31, datetime=2026-07-15 15:45:19, vals={'one_dexoflow': -1.09, 'one_gexoflow': 0.82, 'one_cvroflow': 0.77}
+    id=21962246, ticker=QQQ, spot=715.22, datetime=2026-07-15 15:45:28, vals={'one_dexoflow': 3.51, 'one_gexoflow': -2.15, 'one_cvroflow': -2.15}
+    id=21962251, ticker=QQQ, spot=715.26, datetime=2026-07-15 15:45:37, vals={'one_gexoflow': 0.01, 'one_cvroflow': -0.01}
+    id=21962256, ticker=QQQ, spot=715.2, datetime=2026-07-15 15:45:47, vals={'one_dexoflow': 0.32, 'one_gexoflow': -0.3, 'one_cvroflow': 0.22}
+    id=21962261, ticker=QQQ, spot=715.21, datetime=2026-07-15 15:45:56, vals={'one_dexoflow': 0.64, 'one_gexoflow': -0.01, 'one_cvroflow': -0.46}
+    ... and 1959 more
+
+  *** CHAIN_STRIKES (5 items) ***
+    chain_type=state, period=zero, spot=710.88, zero_gamma=0.0
+    major_pos_vol=715.0, major_neg_vol=705.0, sum_gex_vol=28.218, sum_gex_oi=0.0
+    strikes_json: first 3 of 1270 strikes
+      [
+      [
+      6
+    chain_type=classic, period=full, spot=710.88, zero_gamma=712.5
+    major_pos_vol=715.0, major_neg_vol=710.0, sum_gex_vol=-2270.616, sum_gex_oi=-5085.7
+    strikes_json: first 3 of 8385 strikes
+      [
+      [
+      6
+    chain_type=state, period=full, spot=710.88, zero_gamma=0.0
+    major_pos_vol=715.0, major_neg_vol=705.0, sum_gex_vol=135.714, sum_gex_oi=0.0
+    strikes_json: first 3 of 7335 strikes
+      [
+      [
+      6
+    chain_type=classic, period=zero, spot=710.88, zero_gamma=712.5
+    major_pos_vol=715.0, major_neg_vol=709.92, sum_gex_vol=-2205.276, sum_gex_oi=-1107.305
+    strikes_json: first 3 of 1495 strikes
+      [
+      [
+      6
+    chain_type=classic, period=full, spot=710.94, zero_gamma=712.5
+    major_pos_vol=715.0, major_neg_vol=710.0, sum_gex_vol=-2291.917, sum_gex_oi=-5069.921
+    strikes_json: first 3 of 8429 strikes
+      [
+      [
+      6
+
+  *** GREEKS_STRIKES (5 items) ***
+    greek_type=vanna, period=zero, spot=710.87
+    major_positive=715.0, major_negative=705.0, major_long_gamma=704.4, major_short_gamma=714.2
+    greek_type=charm, period=zero, spot=710.87
+    major_positive=715.0, major_negative=705.0, major_long_gamma=704.4, major_short_gamma=714.2
+    greek_type=delta, period=zero, spot=710.87
+    major_positive=715.0, major_negative=705.0, major_long_gamma=704.4, major_short_gamma=714.2
+    greek_type=gamma, period=zero, spot=710.88
+    major_positive=715.0, major_negative=705.0, major_long_gamma=704.4, major_short_gamma=714.2
+    greek_type=delta, period=zero, spot=710.94
+    major_positive=715.0, major_negative=705.0, major_long_gamma=704.4, major_short_gamma=714.34
+
+========================================================================================================================
+FILE: indicator_api_action_data_hwid_5726A462E46742B7_license_key_1784216021602_2ed62619.json
+Datetime: 2026-07-16T15:33:41.602968+00:00
+Orderflow items: 2119
+
+  *** LATEST NQ_NDX ORDERFLOW ***
+  id=21975098, timestamp=1784215998, datetime=2026-07-16 15:33:18
+  ticker=NQ_NDX, spot=29415.62
+  zgr: 231.36
+  gexoflow: 0.01
+  dexoflow: 0.0
+  zcvr: -3359.02
+  cvroflow: -0.19
+  z_mlgamma: 29475.56
+  z_msgamma: 29614.76
+  o_mlgamma: 29295.76
+  o_msgamma: 29495.28
+  zero_mcall: 29615.24
+  zero_mput: 29175.14
+  one_mcall: 29525.24
+  one_mput: 29295.24
+  one_dexoflow: 0.0
+  one_gexoflow: -0.01
+  one_cvroflow: -0.03
+  agg_dex: 246.11
+  one_agg_dex: 196.44
+  net_dex: 132.87
+  one_net_dex: 206.54
+  zvanna: -220.68
+  ovanna: -7.44
+  zcharm: -23.46
+  ocharm: -0.12
+  ogr: -170.8
+  ocvr: -542.97
+
+  *** ITEMS WITH NON-ZERO one_* FLOWS (1831) ***
+    id=21962225, ticker=NQ_NDX, spot=29614.19, datetime=2026-07-15 15:44:49, vals={'one_gexoflow': -0.01, 'one_cvroflow': -0.05}
+    id=21962235, ticker=NQ_NDX, spot=29610.12, datetime=2026-07-15 15:45:08, vals={'one_dexoflow': -0.07, 'one_gexoflow': 0.18, 'one_cvroflow': -0.17}
+    id=21962240, ticker=NQ_NDX, spot=29604.62, datetime=2026-07-15 15:45:17, vals={'one_gexoflow': 0.01, 'one_cvroflow': 0.02}
+    id=21962250, ticker=NQ_NDX, spot=29606.1, datetime=2026-07-15 15:45:35, vals={'one_gexoflow': -0.02, 'one_cvroflow': -0.05}
+    id=21962255, ticker=NQ_NDX, spot=29601.35, datetime=2026-07-15 15:45:44, vals={'one_gexoflow': 0.03, 'one_cvroflow': 0.08}
+    id=21962260, ticker=NQ_NDX, spot=29601.15, datetime=2026-07-15 15:45:54, vals={'one_cvroflow': -0.01}
+    id=21962265, ticker=NQ_NDX, spot=29601.1, datetime=2026-07-15 15:46:04, vals={'one_cvroflow': 0.01}
+    id=21962270, ticker=NQ_NDX, spot=29592.81, datetime=2026-07-15 15:46:13, vals={'one_gexoflow': 0.01, 'one_cvroflow': 0.02}
+    id=21962275, ticker=NQ_NDX, spot=29590.49, datetime=2026-07-15 15:46:30, vals={'one_cvroflow': -0.01}
+    id=21962280, ticker=NQ_NDX, spot=29591.05, datetime=2026-07-15 15:46:39, vals={'one_gexoflow': -0.02, 'one_cvroflow': -0.05}
+    ... and 1821 more
+
+  *** CHAIN_STRIKES (5 items) ***
+    chain_type=state, period=zero, spot=29416.55, zero_gamma=0.0
+    major_pos_vol=29615.24, major_neg_vol=29175.14, sum_gex_vol=288.203, sum_gex_oi=0.0
+    strikes_json: first 3 of 7987 strikes
+      [
+      [
+      2
+    chain_type=classic, period=full, spot=29416.55, zero_gamma=29441.14
+    major_pos_vol=29495.24, major_neg_vol=29345.24, sum_gex_vol=1170.642, sum_gex_oi=-2211.588
+    strikes_json: first 3 of 9257 strikes
+      [
+      [
+      2
+    chain_type=classic, period=zero, spot=29416.55, zero_gamma=29396.89
+    major_pos_vol=29495.24, major_neg_vol=29295.24, sum_gex_vol=1281.983, sum_gex_oi=-1736.341
+    strikes_json: first 3 of 9158 strikes
+      [
+      [
+      2
+    chain_type=state, period=full, spot=29416.55, zero_gamma=0.0
+    major_pos_vol=29615.24, major_neg_vol=29175.14, sum_gex_vol=181.376, sum_gex_oi=0.0
+    strikes_json: first 3 of 8146 strikes
+      [
+      [
+      2
+    chain_type=classic, period=zero, spot=29419.81, zero_gamma=29396.89
+    major_pos_vol=29495.24, major_neg_vol=29295.24, sum_gex_vol=1274.906, sum_gex_oi=-1739.433
+    strikes_json: first 3 of 9088 strikes
+      [
+      [
+      2
+
+  *** GREEKS_STRIKES (5 items) ***
+    greek_type=vanna, period=zero, spot=29416.55
+    major_positive=29615.24, major_negative=29175.14, major_long_gamma=29475.56, major_short_gamma=29614.76
+    greek_type=charm, period=zero, spot=29416.55
+    major_positive=29615.24, major_negative=29175.14, major_long_gamma=29475.56, major_short_gamma=29614.76
+    greek_type=gamma, period=zero, spot=29416.55
+    major_positive=29615.24, major_negative=29175.14, major_long_gamma=29475.56, major_short_gamma=29614.76
+    greek_type=delta, period=zero, spot=29416.55
+    major_positive=29615.24, major_negative=29175.14, major_long_gamma=29475.56, major_short_gamma=29614.76
+    greek_type=charm, period=zero, spot=29421.08
+    major_positive=29615.24, major_negative=29175.14, major_long_gamma=29476.28, major_short_gamma=29614.32
+
+========================================================================================================================
+FILE: indicator_api_action_data_hwid_5726A462E46742B7_license_key_1784216148079_264d29ba.json
+Datetime: 2026-07-16T15:35:48.079324+00:00
+Orderflow items: 2131
+
+  *** LATEST NQ_NDX ORDERFLOW ***
+  id=21975170, timestamp=1784216132, datetime=2026-07-16 15:35:32
+  ticker=NQ_NDX, spot=29431.97
+  zgr: 267.8
+  gexoflow: 0.01
+  dexoflow: 0.0
+  zcvr: -3368.77
+  cvroflow: -0.17
+  z_mlgamma: 29695.08
+  z_msgamma: 29615.04
+  o_mlgamma: 29294.88
+  o_msgamma: 29495.56
+  zero_mcall: 29615.24
+  zero_mput: 29175.14
+  one_mcall: 29525.24
+  one_mput: 29295.24
+  one_dexoflow: 0.0
+  one_gexoflow: -0.01
+  one_cvroflow: -0.03
+  agg_dex: 274.08
+  one_agg_dex: 196.99
+  net_dex: 101.56
+  one_net_dex: 207.57
+  zvanna: -241.38
+  ovanna: -13.3
+  zcharm: -26.01
+  ocharm: -0.27
+  ogr: -171.67
+  ocvr: -550.2
+
+  *** ITEMS WITH NON-ZERO one_* FLOWS (1843) ***
+    id=21962225, ticker=NQ_NDX, spot=29614.19, datetime=2026-07-15 15:44:49, vals={'one_gexoflow': -0.01, 'one_cvroflow': -0.05}
+    id=21962235, ticker=NQ_NDX, spot=29610.12, datetime=2026-07-15 15:45:08, vals={'one_dexoflow': -0.07, 'one_gexoflow': 0.18, 'one_cvroflow': -0.17}
+    id=21962240, ticker=NQ_NDX, spot=29604.62, datetime=2026-07-15 15:45:17, vals={'one_gexoflow': 0.01, 'one_cvroflow': 0.02}
+    id=21962250, ticker=NQ_NDX, spot=29606.1, datetime=2026-07-15 15:45:35, vals={'one_gexoflow': -0.02, 'one_cvroflow': -0.05}
+    id=21962255, ticker=NQ_NDX, spot=29601.35, datetime=2026-07-15 15:45:44, vals={'one_gexoflow': 0.03, 'one_cvroflow': 0.08}
+    id=21962260, ticker=NQ_NDX, spot=29601.15, datetime=2026-07-15 15:45:54, vals={'one_cvroflow': -0.01}
+    id=21962265, ticker=NQ_NDX, spot=29601.1, datetime=2026-07-15 15:46:04, vals={'one_cvroflow': 0.01}
+    id=21962270, ticker=NQ_NDX, spot=29592.81, datetime=2026-07-15 15:46:13, vals={'one_gexoflow': 0.01, 'one_cvroflow': 0.02}
+    id=21962275, ticker=NQ_NDX, spot=29590.49, datetime=2026-07-15 15:46:30, vals={'one_cvroflow': -0.01}
+    id=21962280, ticker=NQ_NDX, spot=29591.05, datetime=2026-07-15 15:46:39, vals={'one_gexoflow': -0.02, 'one_cvroflow': -0.05}
+    ... and 1833 more
+
+  *** CHAIN_STRIKES (0 items) ***
+
+  *** GREEKS_STRIKES (0 items) ***
+
+========================================================================================================================
+FILE: indicator_api_action_data_hwid_5726A462E46742B7_license_key_1784216153141_f74618ab.json
+Datetime: 2026-07-16T15:35:53.141582+00:00
+Orderflow items: 2131
+
+  *** ITEMS WITH NON-ZERO one_* FLOWS (1980) ***
+    id=21962216, ticker=QQQ, spot=715.48, datetime=2026-07-15 15:44:31, vals={'one_dexoflow': -0.44, 'one_gexoflow': 0.37, 'one_cvroflow': 0.37}
+    id=21962221, ticker=QQQ, spot=715.45, datetime=2026-07-15 15:44:40, vals={'one_dexoflow': -0.46, 'one_gexoflow': 0.34, 'one_cvroflow': -0.36}
+    id=21962226, ticker=QQQ, spot=715.5, datetime=2026-07-15 15:44:49, vals={'one_dexoflow': 0.18, 'one_gexoflow': -0.06, 'one_cvroflow': -0.06}
+    id=21962231, ticker=QQQ, spot=715.56, datetime=2026-07-15 15:44:59, vals={'one_dexoflow': -0.05, 'one_gexoflow': 0.18, 'one_cvroflow': 0.08}
+    id=21962236, ticker=QQQ, spot=715.44, datetime=2026-07-15 15:45:09, vals={'one_dexoflow': -0.1, 'one_gexoflow': 0.22, 'one_cvroflow': -0.24}
+    id=21962241, ticker=QQQ, spot=715.31, datetime=2026-07-15 15:45:19, vals={'one_dexoflow': -1.09, 'one_gexoflow': 0.82, 'one_cvroflow': 0.77}
+    id=21962246, ticker=QQQ, spot=715.22, datetime=2026-07-15 15:45:28, vals={'one_dexoflow': 3.51, 'one_gexoflow': -2.15, 'one_cvroflow': -2.15}
+    id=21962251, ticker=QQQ, spot=715.26, datetime=2026-07-15 15:45:37, vals={'one_gexoflow': 0.01, 'one_cvroflow': -0.01}
+    id=21962256, ticker=QQQ, spot=715.2, datetime=2026-07-15 15:45:47, vals={'one_dexoflow': 0.32, 'one_gexoflow': -0.3, 'one_cvroflow': 0.22}
+    id=21962261, ticker=QQQ, spot=715.21, datetime=2026-07-15 15:45:56, vals={'one_dexoflow': 0.64, 'one_gexoflow': -0.01, 'one_cvroflow': -0.46}
+    ... and 1970 more
+
+  *** CHAIN_STRIKES (5 items) ***
+    chain_type=state, period=zero, spot=711.27, zero_gamma=0.0
+    major_pos_vol=715.0, major_neg_vol=709.92, sum_gex_vol=55.877, sum_gex_oi=0.0
+    strikes_json: first 3 of 1234 strikes
+      [
+      [
+      6
+    chain_type=classic, period=full, spot=711.27, zero_gamma=712.5
+    major_pos_vol=715.0, major_neg_vol=710.0, sum_gex_vol=-1695.771, sum_gex_oi=-4939.16
+    strikes_json: first 3 of 8363 strikes
+      [
+      [
+      6
+    chain_type=classic, period=zero, spot=711.27, zero_gamma=712.5
+    major_pos_vol=715.0, major_neg_vol=709.92, sum_gex_vol=-1783.987, sum_gex_oi=-1116.773
+    strikes_json: first 3 of 1451 strikes
+      [
+      [
+      6
+    chain_type=state, period=full, spot=711.27, zero_gamma=0.0
+    major_pos_vol=715.0, major_neg_vol=710.0, sum_gex_vol=162.103, sum_gex_oi=0.0
+    strikes_json: first 3 of 7334 strikes
+      [
+      [
+      6
+    chain_type=state, period=full, spot=711.32, zero_gamma=0.0
+    major_pos_vol=715.0, major_neg_vol=710.0, sum_gex_vol=168.396, sum_gex_oi=0.0
+    strikes_json: first 3 of 7327 strikes
+      [
+      [
+      6
+
+  *** GREEKS_STRIKES (5 items) ***
+    greek_type=vanna, period=zero, spot=711.28
+    major_positive=715.0, major_negative=709.92, major_long_gamma=704.13, major_short_gamma=714.39
+    greek_type=charm, period=zero, spot=711.28
+    major_positive=715.0, major_negative=709.92, major_long_gamma=704.13, major_short_gamma=714.39
+    greek_type=delta, period=zero, spot=711.28
+    major_positive=715.0, major_negative=709.92, major_long_gamma=704.13, major_short_gamma=714.39
+    greek_type=gamma, period=zero, spot=711.27
+    major_positive=715.0, major_negative=709.92, major_long_gamma=704.13, major_short_gamma=714.26
+    greek_type=charm, period=zero, spot=711.32
+    major_positive=715.0, major_negative=709.92, major_long_gamma=704.13, major_short_gamma=714.39
+
+========================================================================================================================
+FILE: indicator_api_action_data_hwid_5726A462E46742B7_license_key_1784216155889_ed42ad66.json
+Datetime: 2026-07-16T15:35:55.889272+00:00
+Orderflow items: 2131
+
+  *** LATEST NQ_NDX ORDERFLOW ***
+  id=21975170, timestamp=1784216132, datetime=2026-07-16 15:35:32
+  ticker=NQ_NDX, spot=29431.97
+  zgr: 267.8
+  gexoflow: 0.01
+  dexoflow: 0.0
+  zcvr: -3368.77
+  cvroflow: -0.17
+  z_mlgamma: 29695.08
+  z_msgamma: 29615.04
+  o_mlgamma: 29294.88
+  o_msgamma: 29495.56
+  zero_mcall: 29615.24
+  zero_mput: 29175.14
+  one_mcall: 29525.24
+  one_mput: 29295.24
+  one_dexoflow: 0.0
+  one_gexoflow: -0.01
+  one_cvroflow: -0.03
+  agg_dex: 274.08
+  one_agg_dex: 196.99
+  net_dex: 101.56
+  one_net_dex: 207.57
+  zvanna: -241.38
+  ovanna: -13.3
+  zcharm: -26.01
+  ocharm: -0.27
+  ogr: -171.67
+  ocvr: -550.2
+
+  *** ITEMS WITH NON-ZERO one_* FLOWS (1843) ***
+    id=21962225, ticker=NQ_NDX, spot=29614.19, datetime=2026-07-15 15:44:49, vals={'one_gexoflow': -0.01, 'one_cvroflow': -0.05}
+    id=21962235, ticker=NQ_NDX, spot=29610.12, datetime=2026-07-15 15:45:08, vals={'one_dexoflow': -0.07, 'one_gexoflow': 0.18, 'one_cvroflow': -0.17}
+    id=21962240, ticker=NQ_NDX, spot=29604.62, datetime=2026-07-15 15:45:17, vals={'one_gexoflow': 0.01, 'one_cvroflow': 0.02}
+    id=21962250, ticker=NQ_NDX, spot=29606.1, datetime=2026-07-15 15:45:35, vals={'one_gexoflow': -0.02, 'one_cvroflow': -0.05}
+    id=21962255, ticker=NQ_NDX, spot=29601.35, datetime=2026-07-15 15:45:44, vals={'one_gexoflow': 0.03, 'one_cvroflow': 0.08}
+    id=21962260, ticker=NQ_NDX, spot=29601.15, datetime=2026-07-15 15:45:54, vals={'one_cvroflow': -0.01}
+    id=21962265, ticker=NQ_NDX, spot=29601.1, datetime=2026-07-15 15:46:04, vals={'one_cvroflow': 0.01}
+    id=21962270, ticker=NQ_NDX, spot=29592.81, datetime=2026-07-15 15:46:13, vals={'one_gexoflow': 0.01, 'one_cvroflow': 0.02}
+    id=21962275, ticker=NQ_NDX, spot=29590.49, datetime=2026-07-15 15:46:30, vals={'one_cvroflow': -0.01}
+    id=21962280, ticker=NQ_NDX, spot=29591.05, datetime=2026-07-15 15:46:39, vals={'one_gexoflow': -0.02, 'one_cvroflow': -0.05}
+    ... and 1833 more
+
+  *** CHAIN_STRIKES (5 items) ***
+    chain_type=state, period=full, spot=29432.83, zero_gamma=0.0
+    major_pos_vol=29615.24, major_neg_vol=29175.14, sum_gex_vol=229.28, sum_gex_oi=0.0
+    strikes_json: first 3 of 8117 strikes
+      [
+      [
+      2
+    chain_type=classic, period=zero, spot=29432.83, zero_gamma=29410.27
+    major_pos_vol=29495.24, major_neg_vol=29295.24, sum_gex_vol=1799.656, sum_gex_oi=-1719.264
+    strikes_json: first 3 of 9122 strikes
+      [
+      [
+      2
+    chain_type=classic, period=full, spot=29431.97, zero_gamma=29411.17
+    major_pos_vol=29495.24, major_neg_vol=29345.24, sum_gex_vol=1724.6, sum_gex_oi=-2170.391
+    strikes_json: first 3 of 9227 strikes
+      [
+      [
+      2
+    chain_type=state, period=zero, spot=29431.97, zero_gamma=0.0
+    major_pos_vol=29615.24, major_neg_vol=29175.14, sum_gex_vol=333.047, sum_gex_oi=0.0
+    strikes_json: first 3 of 7983 strikes
+      [
+      [
+      2
+    chain_type=classic, period=full, spot=29435.14, zero_gamma=29401.14
+    major_pos_vol=29495.24, major_neg_vol=29345.24, sum_gex_vol=1709.464, sum_gex_oi=-2169.908
+    strikes_json: first 3 of 9232 strikes
+      [
+      [
+      2
+
+  *** GREEKS_STRIKES (5 items) ***
+    greek_type=vanna, period=zero, spot=29432.83
+    major_positive=29615.24, major_negative=29175.14, major_long_gamma=29695.08, major_short_gamma=29615.04
+    greek_type=charm, period=zero, spot=29432.83
+    major_positive=29615.24, major_negative=29175.14, major_long_gamma=29695.08, major_short_gamma=29615.04
+    greek_type=delta, period=zero, spot=29432.83
+    major_positive=29615.24, major_negative=29175.14, major_long_gamma=29695.08, major_short_gamma=29615.04
+    greek_type=gamma, period=zero, spot=29432.83
+    major_positive=29615.24, major_negative=29175.14, major_long_gamma=29695.08, major_short_gamma=29615.04
+    greek_type=charm, period=zero, spot=29435.14
+    major_positive=29615.24, major_negative=29175.14, major_long_gamma=29695.08, major_short_gamma=29615.04
+

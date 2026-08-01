@@ -1,0 +1,10 @@
+Precismos comparar e ajustar os dados do csv /server com  os api, pois ela vai expirar em 2 dias e ficaremos em outra referência.
+Temos dois gráficos abertos nesse momento:
+ um gráfico com nossos 3 indicadores :(1-rtgammalevels_local configurado com ticker ndx e ratio 1 (configurado manualmente nas propriedades do indicador), 
+2-rtgammalevels_local configurado com ticker QQQ ( RAtio inserimos diariamente manualmente . Hoje está em 41.3562) e por último 3 o indicador options sentiment local).
+Todos aliemntados pelo cboe_server-v2.py.
+No segundo gráfico temos os indicdores originais alimentados diretametn pelos dados da api (gexbot).
+REcaptulando nosso objetivo é fazer com que nosso servidor cboe_server_v2 replique
+ o mais fielmente possível os dados da api e represente no gráfico de maneira similar aos indicdores originais.
+Lembrando que já testamos nosso indicadroes e validamos seu funcionament perfeito com os dados diretos da api.
+Os indicadores funcionam de modo similar ao que é descrito nesse site: https://gammetric.com/gammetric-gex/

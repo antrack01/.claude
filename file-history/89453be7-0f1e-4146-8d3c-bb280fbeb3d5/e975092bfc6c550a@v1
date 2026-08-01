@@ -1,0 +1,211 @@
+---
+name: sessao-22jul2026-resume
+description: Ponto de retomada — 22/Jul/2026 12:30 BRT — testes mercado real, calibração, NDX real
+metadata:
+  type: session_resume
+  date: 2026-07-22
+---
+
+# Ponto de Retomada — 22/Jul/2026 (12:30 BRT)
+
+## ✅ Estado Atual
+- **Servidor**: `cboe_server_v2.py` — rodando com NDX real para flows do NQ_NDX
+- **API GexBot**: Licença `RT-54AE5B` — ~~expirando hoje~~ (pode já estar offline)
+- **Mercado**: Aberto (SPX 10:30-17:15 BRT)
+- **NinjaTrader**: Chart 1 (custom) vs Chart 2 (API original) — comparando visualmente
+
+---
+
+## Correções Aplicadas (22/Jul 11:00-12:30 BRT)
+
+### 1. Bug `_handle_poll` — int() em timestamp ISO
+**Arquivo**: `cboe_server_v2.py` linha 2265
+**Problema**: `int(r.get("timestamp", 0))` falhava quando timestamp era string ISO (`"2026-07-22T14:04:56+00:00"`)
+**Correção**: Verificação de tipo antes do `int()`:
+```python
+if isinstance(raw_ts, str):
+    ts_int = int(float(raw_ts))
+else:
+    ts_int = int(raw_ts)
+```
+
+### 2. Vanna dealer perspective — sinal zcvr
+**Arquivo**: `cboe_server_v2.py` linha 1062 (`_calc_exposures`)
+**Problema**: Vanna_exp calculada na perspectiva do HOLDER (long options). API usa DEALER perspective (short options).
+**Correção**: Inverter sinais:
+```python
+("call", -1.0, ...),  # antes +1.0
+("put",  1.0, ...),  # antes -1.0
+```
+**Impacto**: zcvr/ocvr/zvanna/ovanna agora com sinal correto (dealer perspective).
+
+### 3. ZGR calibração de magnitude
+**Arquivo**: `cboe_server_v2.py` linha 2380 (QQQ) e 2456 (NQ_NDX)
+**Problema**: ZGR (gamma_exp) 19.3× maior que API. Causa: refresh 60s vs API 5s + OI de fonte CBOE difere da API.
+**Correção**: Calibração empírica via fator ZGR_CALIB = 19.3:
+```python
+ZGR_CALIB = 19.3
+flow_calib = dict(flow_qqq)
+for _ck in ("zgr", "ogr"):
+    if _ck in flow_calib and abs(flow_calib[_ck]) > 1.0:
+        flow_calib[_ck] = flow_calib[_ck] / ZGR_CALIB
+```
+**Fator determinado por**: Captura dupla 22/Jul 11:29 — API QQQ zgr=-549 vs nosso -10593 → 10593/549 = 19.3×
+**Cuidado**: Calibração aplicada APENAS na saída (flow_calib). Cache interno (`_qqq_cache["flow"]`) mantém valores raw para NQ_NDX.
+
+### 4. NDX real para flows do NQ_NDX
+**Arquivo**: `cboe_server_v2.py` linha 2437-2470
+**Problema**: NQ_NDX flows copiados do QQQ com scaling linear (FLOW_RATIO=5.5). Erro fundamental: chains QQQ e NDX têm distribuições de OI diferentes.
+**Solução**: Fetch NDX chain real para flows/DEX/greeks. Níveis de preço (zero_gamma, z_mlgamma) mantidos via QQQ scaling (0.4% erro vs NDX real).
+**Fluxo**:
+```python
+# Níveis de preço: QQQ scaling (0.4% erro)
+levels_nq = scale_levels_to_nq(...)
+# Flows + DEX: tentar NDX real
+try:
+    df_raw_ndx, spot_ndx = fetch_cboe_chain("NDX")
+    flow_nq = flow_calc["NQ_NDX"].update(df_ndx, spot_ndx, df_raw_ndx)
+    dex_ndx = calc_dex_levels(df_ndx, spot_ndx, dte_filter=0)
+    levels_nq.update(dex_ndx)
+    greeks_nq = calc_second_order_greeks(df_ndx, spot_ndx)
+    # Calibração /19.3
+except Exception:
+    # Fallback: QQQ scaling (FLOW_RATIO=5.5 + /19.3)
+```
+**Melhoria**: ZGR NQ caiu de -61.316 (QQQ→NQ) para -6 a -13 (NDX real) — 4.716× melhor.
+**Custo**: Cada ciclo agora leva ~50-60s (QQQ 25s + NDX 25s) vs 30s antes.
+
+### 5. Chain_strikes — campos major_* e sum_*
+**Arquivo**: `cboe_server_v2.py` linha 1516 (`build_chain_strikes`)
+**Problema**: NT indicador não exibia strikes ladder (debug: "strikes list is null for source=ClassicVolume/Gamma")
+**Causa**: Faltavam campos `major_pos_vol`, `major_neg_vol`, `major_pos_oi`, `major_neg_oi`, `sum_gex_vol`, `sum_gex_oi` no response.
+**Correção**: Adicionar extração dos campos no retorno:
+```python
+_mpos_vol = max(_s_arr, key=lambda s: s[2])[0]  # strike com maior net_gex_vol
+_mneg_vol = min(_s_arr, key=lambda s: s[2])[0]  # strike com menor net_gex_vol
+_sum_vol  = sum(s[2] for s in _s_arr)
+```
+**Responsividade**: NT Ladder agora exibe strikes corretamente.
+
+### 6. Flow sign negation (OptionsSentiment)
+**Arquivo**: `cboe_server_v2.py` linha 1178 (`FlowCalculator.update`)
+**Problema**: Gexoflow/dexoflow com sinal invertido vs API. Classificação BUY/SELL (trade classification) produzia sinal oposto à convenção da API.
+**Correção**: Negar flows na saída:
+```python
+FLOW_SIGN = -1.0
+gexoflow *= FLOW_SIGN; one_gexoflow *= FLOW_SIGN
+dexoflow *= FLOW_SIGN; one_dexoflow *= FLOW_SIGN
+cvroflow *= FLOW_SIGN; one_cvroflow *= FLOW_SIGN
+```
+**Impacto**: OptionsSentiment agora mostra direção call/put consistente com API.
+
+### 7. Update_dataset — não poluir orderflow com registros vazios
+**Arquivo**: `cboe_server_v2.py` linha 2157
+**Problema**: Chamadas `update_dataset("QQQ", {}, [], [], ...)` adicionavam `{}` ao dataset orderflow, sobrescrevendo registros reais.
+**Correção**: Pular of_data vazio:
+```python
+("orderflow", [of_data] if of_data else []),
+```
+
+### 8. Captura dupla — since_ts e comparação por ticker
+**Arquivo**: `captura_dupla.py`
+**Correções**:
+- `_ULTIMO_TS` inicializado para `time.time() - 120` (evita since_ts=0 que retornava 6000+ registros de dias anteriores)
+- `since_ts = int(time.time()) - 180` (sempre últimos 3 minutos)
+- Comparação agora filtra por ticker (QQQ e NQ_NDX separadamente)
+- **Pendente**: Update_dataset fix NÃO está no captura_dupla, é no servidor. OK.
+
+---
+
+## 📊 Comparação Final (22/Jul ~12:00 BRT)
+
+### QQQ — Nosso vs API
+
+| Campo | API | Servidor | Status |
+|-------|:---:|:--------:|:------:|
+| **zgr** | -549 | -206 a -553 | ⚠️ 2.7× dif (varia por ciclo) |
+| **zcvr** | -27 | +86 a -113 | ✅ dealer perspective |
+| **gexoflow** | 0.31 | -1.2 a +3.2 | ✅ sinal OK, magnitude ~ |
+| **zero_gamma** | 763 | 707 | ⚠️ 7% (spline vs linear) |
+| **z_mlgamma** | 765 | 710 | ✅ 7% |
+| **agg_dex** | -684 | +94 a +13.560 | ⚠️ magnitude/sinal (OI) |
+| **net_gex_vol** | -9.438 | +2.354 a +7.795 | ⚠️ sinal (OI fonte) |
+
+### NQ_NDX — Nosso vs API
+
+| Campo | API | Servidor | Melhoria |
+|-------|:---:|:--------:|:--------:|
+| **zgr** | +233 | **-6 a -13** (NDX real) | **4.716× melhor** vs QQQ→NQ |
+| **zcvr** | -2.321 | **-0.7 a +5** (NDX real) | sinal OK |
+| **agg_dex** | 483 | **262** (NDX real) | mesma ordem! |
+| **zero_gamma** | 28.970 | **29.083** (QQQ scaling) | ✅ 0.4% |
+| **z_mlgamma** | 29.100 | **29.220** (QQQ scaling) | ✅ 0.4% |
+
+---
+
+## Fórmulas Validadas (cboe-server-v2.md)
+
+```
+GEX = gamma_BS × OI × S × 0.01                      ✅ Confirmed via site GexBot
+VEX = φ(d₁) × d₂                                     ✅ IV collapse formula
+CEX = -γ × d₂ / (2√T)                                ✅
+DEX (agg) = Σ(delta × OI)                            ✅ Dealer perspective: -call + put
+DEX (net) = Σ(delta × volume × 100)                  ✅ SEM CONTRACT_MULT na escala sint32
+zgr/zcvr = Σ(exposições absolutas)                   ✅ NÃO delta/EMA
+gexoflow = imbalance(buy_gex - sell_gex) × scale     ✅ Volume-imbalance based
+```
+
+## NQ Scaling (via QQQ)
+```
+ratio = RATIO_NDX_QQQ_FALLBACK (41.155)
+PRICE × ratio           (zero_gamma, z_mlgamma, z_msgamma)  ✅ 0.4% erro
+FLOW_RATIO = 5.5         (zgr/zcvr/ogr/ocvr) - APENAS fallback quando NDX offline
+DEX: NDX real             (agg_dex, net_dex) - não escala de QQQ
+```
+
+## Endpoints (todos implementados)
+| Endpoint | Status | Notas |
+|----------|--------|-------|
+| `action=validate` | ✅ | Health check |
+| `action=data&tables=orderflow` | ✅ | 52 campos, zgr calibrado |
+| `action=data&tables=classic_majors` | ✅ | |
+| `action=data&tables=state_majors` | ✅ | |
+| `action=data&tables=chain_strikes` | ✅ | Agora com major_* e sum_* |
+| `action=data&tables=greeks_strikes` | ✅ | |
+| `action=data&tables=greeks_majors` | ✅ | |
+| `action=data&tables=chain_levels` | ✅ | |
+| `action=poll` | ✅ | Bug timestamp ISO corrigido |
+| `action=reload` | ✅ | |
+
+## Tasks para Próxima Sessão
+
+1. **Verificar API GexBot** — Se ainda online, rodar captura dupla final:
+   ```bash
+   cd D:\SPECT\RTI-Local\novo-servidor
+   python captura_dupla.py --compare --once
+   ```
+
+2. **Ajustar calibração zgr** — O fator 19.3× pode variar. Coletar mais amostras para calibrar dinamicamente ou por regressão.
+
+3. **Spline interpolation zero_gamma** — API usa spline, nós usamos linear. Diferença de 7% no pivot.
+
+4. **NDX fetch refresh** — Ciclo atual ~55s com QQQ+NDX. Verificar se refresh de 60s é suficiente ou ajustar.
+
+5. **Chain_strikes major_* scaling** — `_scale_chain_strikes_nq` não escala `major_pos_vol`/`major_neg_vol` (linha 1842). Se NT precisar, adicionar scaling.
+
+6. **Testar com mercado fechado** — Verificar comportamento pós-close (dados congelados vs zero).
+
+## Arquivos do Projeto
+- `D:\SPECT\RTI-Local\novo-servidor\cboe_server_v2.py` — Servidor (com NDX real)
+- `D:\SPECT\RTI-Local\novo-servidor\captura_dupla.py` — Captura comparativa (atualizado)
+- `D:\SPECT\RTI-Local\novo-servidor\teste_ndx_vs_qqq.py` — Teste isolado NDX vs QQQ (novo)
+- `D:\SPECT\GBX-ORIGIN-V3\proxy_dumps\captures\` — 8108 captures de referência API
+- `D:\SPECT\GBX-ORIGIN-V3\proxy_dumps\captura_comparada\2026-07-22\` — Capturas de hoje
+- `D:\SPECT\GBX-ORIGIN-V3\Request_Response_timming RT.txt` — API request/response exemplos
+- `D:\SPECT\ANÁLISES\ANALISE GAMMA\Project Gamma\RT  V3\Site gexbot.txt` — Fórmulas GexBot
+
+## Sessões Relacionadas
+- [[sessao-21jul2026-resume]] — Ponto de retomada 21/Jul
+- [[sessao-21jul2026-parte2]] — Tarde 21/Jul: NDX real, calibração
+- [[cboe-server-v2]] — Projeto documentação completa
+- [[teste-ndx-vs-qqq-22jul]] — Teste isolado NDX vs QQQ

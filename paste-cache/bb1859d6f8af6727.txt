@@ -1,0 +1,24 @@
+Adicionar cookie de sessão ZenMux Free (Web)
+
+Abrir zenmux.ai
+Solteiro
+Adicionar em massa
+Nome
+main
+Como obter a credencial da sessão
+
+ZenMux Free (Web) usa uma sessão da web do navegador em vez de uma chave de API.
+
+Cookie obrigatório: Cookie header (full)
+
+Faça login em ZenMux Free (Web) em seu navegador.Open zenmux.ai
+Abra as ferramentas de desenvolvedor do navegador e inspecione uma solicitação feita pelo aplicativo web.
+Copie a credencial necessária do próprio domínio do provedor. Para cookies, copie apenas o valor do cabeçalho Cookie e omita Cookie:.
+Cole aqui e verifique a conexão. Se parar de funcionar, faça login novamente e substitua-o por um novo valor.
+Trate isso como uma senha: ela poderá acessar sua conta da web conectada até que ela expire ou seja revogada.
+
+Cookie de Sessão
+paste the full Cookie header from zenmux.ai
+Cookie obrigatório: Cookie header (full). Cole o valor do cabeçalho Cookie de sua própria sessão da web ZenMux Free (Web) conectada. Não inclua o prefixo Cookie:.
+
+Verifique o cookie

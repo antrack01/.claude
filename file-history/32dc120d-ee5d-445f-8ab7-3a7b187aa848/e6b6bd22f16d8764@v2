@@ -1,0 +1,95 @@
+---
+name: sessao-21jul2026-parte2
+description: 21/Jul/2026 tarde — NDX real, calibração empírica, zero_gamma volume-based
+metadata:
+  type: session
+  date: 2026-07-21
+---
+
+# Sessão 21/Jul/2026 (tarde) — Adaptação NDX Real + Calibração
+
+## Duração: 15:15 — 16:15 BRT (pós-queda de energia)
+## Projeto: `cboe_server_v2.py` — Substituir QQQ scaling por NDX real
+
+---
+
+## 1. O QUE FOI FEITO
+
+### Chain NDX real (substituiu QQQ scaling)
+- `fetch_cboe_chain("NDX")` agora é chamado no ciclo NQ_NDX
+- `prepare_chain`, cálculos de GEX/DEX/greeks rodam sobre dados NDX reais
+- FlowCalculator próprio para NDX (não mais compartilhado com QQQ)
+- Cache `_ndx_cache` separado do `_qqq_cache`
+- Old scaling functions (`scale_levels_to_nq`, `_scale_chain_strikes_nq`, etc.) mantidas mas não usadas
+
+### Zero_gamma corrigido para volume-based
+- `calc_structural_levels`: antes usava `call_gex`/`put_gex` (OI-based)
+- Agora usa `call_gex_v`/`put_gex_v` (volume-based) — conforme documentação da API:
+  > "zero_gamma: center of the complex, spline interpolation on **gex by volume**"
+- Resultado: melhorou mas ainda diferente do esperado (possívelmente precisa de spline interpolation)
+
+### Calibração empírica NQ_NDX
+- Dicionário `CALIB_NQ` adicionado com fatores determinados via 5 amostras simultâneas
+- Fatores aplicados como pós-processamento em `levels_nq`, `flow_ndx`, `greeks_ndx`
+- **Campos com consistência >90%** (calibrados):
+  - `zvanna` ÷ 1.891
+  - `agg_call_dex` ÷ 238
+  - `agg_put_dex` ÷ 29  
+  - `net_dex` ÷ 3.536
+  - `net_call_dex` ÷ 2.909
+  - `net_put_dex` ÷ 2.311
+  - `agg_dex` ÷ -9.306 (inverte sinal)
+- **Campos inconsistentes** (deixados raw): zgr, gexoflow, dexoflow, cvroflow, zcharm
+  - Causa: refresh 60s vs API 5s — flows muito diferentes entre ciclos
+- **BUG**: Calibração não está surtindo efeito (servidor continua servindo dados pré-carregados do CSV)
+
+### Captura dupla
+- Corrigido encoding cp1252 (emojis removidos, `sys.stdout.reconfigure('utf-8')`)
+- Agora roda com `--compare --interval 60`
+
+---
+
+## 2. PROBLEMAS IDENTIFICADOS
+
+### Zero_gamma QQQ "muito fora" → "diferente"
+- Troca OI→Volume melhorou mas ainda não igual à API
+- Hipótese: API usa **spline interpolation** (não linear `_zero_cross_x`)
+- Hipótese 2: Volume data do OpenBB é diferente do que a API processa
+
+### NQ_NDX long/short strikes errados
+- `z_mlgamma`/`z_msgamma` do NDX diferem da API (~28.970 vs 29.362)
+- API usa fonte própria (possivelmente NQ futures options da CME)
+- OpenBB CBOE não tem NQ futuros — não temos fonte alternativa
+
+### Campos com refresh 60s vs 5s
+- zgr, gexoflow, dexoflow medem delta entre ciclos
+- Com refresh 60s, a variação é grande demais para calibração estável
+- Solução: reduzir refresh para 5s quando possível
+
+---
+
+## 3. PENDÊNCIAS PARA PRÓXIMA SESSÃO
+
+1. **Fazer calibração funcionar**: Servidor continua servindo CSV pré-carregado — o ciclo novo não está escrevendo dados calibrados (provável bug no código novo)
+2. **Spline interpolation**: Testar `scipy.interpolate.UnivariateSpline` no zero_gamma
+3. **chain_strikes calibration**: Aplicar fatores também nos strikes_json do NQ
+4. **Refresh rate**: Reduzir de 60s para 5-10s para flows mais estáveis
+5. **Coletar mais amostras**: Para calibrar zcharm, gexoflow com consistência
+
+---
+
+## 4. COMANDOS PARA RETOMAR
+
+```bash
+cd D:\SPECT\RTI-Local\novo-servidor
+python cboe_server_v2.py                              # Terminal 1
+python captura_dupla.py --compare --interval 60        # Terminal 2 (opcional)
+```
+
+## 5. REFERÊNCIAS
+- [[sessao-21jul2026]] — Sessão da manhã (fórmulas, dexoflow, dealer store)
+- [[sessao-21jul2026-resume]] — Ponto de retomada manhã
+- [[cboe-server-v2]] — Projeto atualizado
+- [[cboe-server-procotolos]] — Protocolos técnicos
+- `D:\SPECT\ANÁLISES\ANALISE GAMMA\Project Gamma\RT  V3\Site gexbot.txt` — Site GexBot com fórmulas
+- `D:\SPECT\GBX-ORIGIN-V3\Request_Response_timming RT.txt` — Captura raw da API (13/Jul)

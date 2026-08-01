@@ -1,0 +1,92 @@
+---
+name: sessao-20jul2026-parte3
+description: 20/Jul/2026 — correções GEX/VEX/CEX com fórmulas confirmadas via captures GexBot
+metadata:
+  type: session
+  date: 2026-07-20
+---
+
+# Sessão 20/Jul/2026 (Parte 3) — Correção de Fórmulas GEX/VEX/CEX
+
+## Objetivo
+Alinhar as fórmulas matemáticas do `cboe_server_v2.py` com o GexBot oficial,
+usando dados reais de captura da API para confirmar cada fórmula.
+
+## Fontes Consultadas
+- **Site GexBot** (gexbot.com/apidocs) — documentação oficial
+- **Fork antrack01/gamma-vanna-charm** (MIT, C#) — código aberto com fórmulas exatas
+- **Capturas reais** em `D:\SPECT\GBX-ORIGIN-V3\proxy_dumps\captures\`
+
+## Fórmulas Corrigidas
+
+### 1. GEX — Escala S × 0.01 (ANTES: Γ × OI, DEPOIS: Γ × OI × S × 0.01)
+
+**Descoberta:** Nosso código calculava `call_gex = gamma_BS × OI` (sem escala).
+As capturas da API mostraram que a fórmula real é `GEX = gamma_BS × OI × S × 0.01`.
+
+**Confirmação numérica via captura NQ (strike 29504.76, spot 29589.42):**
+- gamma_BS = φ(d₁)/(Sσ√T) = 0.000156 (já inclui 1/S)
+- GEX = 0.000156 × 16499 (OI) × 29589.42 × 0.01 = **-759.41** ✓
+- Antes: 0.000156 × 16499 = **2.57** (faltava ×295.89)
+
+**Fator de diferença:** S × 0.01 = 295.89 para NQ, 7.09 para QQQ.
+
+**8 locais alterados:** `calc_walls`, `calc_gex_curve_levels`, `calc_structural_levels`,
+`calc_gex_levels`, `calc_overnight_levels`, `FlowCalculator._calc_exposures`,
+`build_chain_strikes`.
+
+### 2. VEX (zvanna/ovanna) — Colapso do IV a zero
+
+**ANTES:** `vanna = -φ(d₁) × d₂ / σ` (derivada ∂Δ/∂σ — 1-vol-point)
+**DEPOIS:** `VEX = φ(d₁) × d₂` (IV collapse: vanna_BS × IV × -1)
+
+A fórmula corrigida equivale a **remover `/σ` e o sinal negativo** do cálculo.
+Isso representa o cenário de colapso do IV a zero, em vez do aumento de 1-vol-point.
+
+**3 locais alterados:** `FlowCalculator._calc_exposures`, `calc_second_order_greeks`,
+`build_greeks_strikes`.
+
+### 3. CEX (zcharm/ocharm) — Mantido
+A fórmula `charm = -γ × d₂ / (2√T)` já está correta conforme validação contra captures.
+GexBot usa charm / 8760 ($/hr) como campo separado — nosso `zcharm` é raw charm.
+
+## Decisões de Design
+
+| Decisão | Escolha | Justificativa |
+|---------|---------|---------------|
+| GEX = Γ×OI×S×0.01 | Fórmula GexBot | Confirmado em 3 strikes diferentes das captures |
+| VEX = φ(d₁)×d₂ | IV collapse (GexBot) | Diferente da vanna padrão BS |
+| CEX = charm raw | Manter fórmula BS | Charm atual já produz valores consistentes |
+| Documentação salva em | `D:\SPECT\segundo-cerebro\memory\` | Segundo cérebro unificado |
+
+## Como Testar (próximo pregão)
+```bash
+cd D:\SPECT\RTI-Local\novo-servidor
+python cboe_server_v2.py
+
+# Terminal 2 — comparar com captures
+curl "http://127.0.0.1:8081/indicator-api?action=data&tables=orderflow&last=1"
+curl "http://127.0.0.1:8081/indicator-api?action=data&tables=chain_strikes&ticker=QQQ"
+```
+
+Comparar campos-chave:
+- `net_gex_oi` (clássic_majors) ≈ deve ser ~10× maior que antes (devido ao S×0.01)
+- `zvanna` ≈ sinal e magnitude diferentes (VEX vs vanna padrão)
+- `zcharm` ≈ deve permanecer similar
+
+## Pendências
+1. net_dex: implementar modelo flow-implied dealer (fork MIT)
+2. gexoflow/dexoflow: corrigir para imbalance-based
+3. Endpoints /majors: 14 endpoints faltando
+4. validação numérica pós-correções contra captures
+
+## Próximos Arquivos Criados/Atualizados
+- `D:\SPECT\segundo-cerebro\memory\sessions\sessao-20jul2026-parte3.md` (novo)
+- `D:\SPECT\segundo-cerebro\memory\projects\cboe-server-v2.md` (novo)
+
+## Referências
+- [[sessao-20jul2026]] — parte 1
+- [[sessao-20jul2026-parte2]] — parte 2 (bugs + captures)
+- [[projeto-novo-servidor]] — visão geral do projeto
+- `D:\SPECT\RTI-Local\novo-servidor\cboe_server_v2.py`
+- `D:\SPECT\GBX-ORIGIN-V3\proxy_dumps\captures\`

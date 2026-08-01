@@ -1,0 +1,1179 @@
+"""
+barchart_client.py — Cliente para dados de opções de futuros CME via Barchart.com
+
+Fornece:
+    - BarchartSessionManager: singleton de sessão autenticada (Selenium + requests)
+    - fetch_barchart_chain(): obtém chain de opções NQ via API REST
+    - prepare_barchart_chain(): normaliza para formato compatível com cboe_server_v2
+    - resolve_nq_symbol(): determina o símbolo front-month atual (ex: NQU26)
+
+Requer:
+    - undetected_chromedriver (pip install undetected-chromedriver)
+    - Credenciais Barchart: variáveis de ambiente BARCHART_USER / BARCHART_PASS
+      OU .streamlit/secrets.toml com [barchart] usuario / senha
+      OU .env no diretório do projeto
+
+Formato da API Barchart (confirmado via samples):
+    GET https://www.barchart.com/proxies/core-api/v1/quotes/get
+        ?symbol=NQU26
+        &list=futures.options
+        &fields=strike,lastPrice,volume,openInterest,delta,gamma,...
+        &groupBy=optionType
+        &orderBy=strike&orderDir=asc
+        &raw=1
+        &expiration=2026-09-17
+
+    Resposta: {"count":1, "total":802, "data": {"": [...]}}
+    Cada item: { "strike": "21,000.00C", "lastPrice": "8,023.75", ..., "raw": {...} }
+
+Regras:
+    - SessionManager é SINGLETON — evita múltiplos logins Selenium
+    - fetch NUNCA lança exceção se session expirar — tenta renovar uma vez
+    - prepare sempre retorna DataFrame com colunas compatíveis com prepare_chain()
+"""
+
+from __future__ import annotations
+
+import json
+import logging
+import math
+import os
+import random
+import time
+import urllib.parse
+from datetime import datetime, date, timedelta
+from typing import Any
+
+import numpy as np
+import pandas as pd
+import requests
+
+log = logging.getLogger("barchart_client")
+
+# ==============================================================================
+# CONSTANTES
+# ==============================================================================
+
+# Mapeamento CME mês → letra (futures)
+MONTH_CODES: dict[int, str] = {
+    1: "F", 2: "G", 3: "H", 4: "J", 5: "K", 6: "M",
+    7: "N", 8: "Q", 9: "U", 10: "V", 11: "X", 12: "Z",
+}
+
+# Ciclo trimestral NQ: Mar(H), Jun(M), Sep(U), Dec(Z)
+NQ_MONTH_CYCLE = [3, 6, 9, 12]
+
+# Campos solicitados da API Barchart
+BARCHART_FIELDS = (
+    "strike,lastPrice,volume,openInterest,"
+    "delta,gamma,theta,vega,rho,"
+    "optImpliedVolatility,impliedVolatilitySkew,"
+    "bidPrice,askPrice,tradeTime"
+)
+
+# Diretório do perfil Chrome para sessão persistente
+PERFIL_CHROME = os.path.join(os.path.dirname(os.path.abspath(__file__)), "perfil_barchart")
+
+# Timeouts (segundos)
+SELENIUM_TIMEOUT = 30
+LOGIN_WAIT = 12
+REQUEST_TIMEOUT = 30
+RATE_LIMIT_MIN = 2.0
+RATE_LIMIT_MAX = 5.0
+
+# ==============================================================================
+# CREDENCIAIS
+# ==============================================================================
+
+
+def _load_credentials() -> tuple[str, str]:
+    """Carrega credenciais Barchart de fontes em ordem de prioridade.
+
+    Prioridade:
+        1. Variáveis de ambiente BARCHART_USER / BARCHART_PASS
+        2. .streamlit/secrets.toml (seção [barchart])
+        3. .env no diretório do projeto
+
+    Returns:
+        (usuario, senha)
+
+    Raises:
+        ValueError: Se nenhuma credencial for encontrada.
+    """
+    # 1. Variáveis de ambiente
+    usuario = os.environ.get("BARCHART_USER", "").strip()
+    senha   = os.environ.get("BARCHART_PASS", "").strip()
+    if usuario and senha:
+        log.info("Credenciais carregadas de BARCHART_USER / BARCHART_PASS")
+        return usuario, senha
+
+    # 2. secrets.toml (Streamlit)
+    secrets_paths = [
+        os.path.join(os.path.dirname(os.path.abspath(__file__)), ".streamlit", "secrets.toml"),
+        os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", ".streamlit", "secrets.toml"),
+    ]
+    for sp in secrets_paths:
+        sp_norm = os.path.normpath(sp)
+        if os.path.exists(sp_norm):
+            try:
+                import tomllib
+            except ImportError:
+                try:
+                    import tomli as tomllib
+                except ImportError:
+                    log.warning("tomli/tomllib não instalado — pulando secrets.toml")
+                    break
+            try:
+                with open(sp_norm, "rb") as f:
+                    cfg = tomllib.load(f)
+                bc = cfg.get("barchart", {})
+                usuario = bc.get("usuario", "").strip()
+                senha   = bc.get("senha",   "").strip()
+                if usuario and senha:
+                    log.info("Credenciais carregadas de %s", sp_norm)
+                    return usuario, senha
+            except Exception as exc:
+                log.debug("Erro lendo %s: %s", sp_norm, exc)
+
+    # 3. .env file
+    env_paths = [
+        os.path.join(os.path.dirname(os.path.abspath(__file__)), ".env"),
+        os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", ".env"),
+    ]
+    for ep in env_paths:
+        ep_norm = os.path.normpath(ep)
+        if os.path.exists(ep_norm):
+            try:
+                with open(ep_norm) as f:
+                    for line in f:
+                        line = line.strip()
+                        if line.startswith("BARCHART_USER="):
+                            usuario = line.split("=", 1)[1].strip().strip('"').strip("'")
+                        elif line.startswith("BARCHART_PASS="):
+                            senha = line.split("=", 1)[1].strip().strip('"').strip("'")
+                if usuario and senha:
+                    log.info("Credenciais carregadas de %s", ep_norm)
+                    return usuario, senha
+            except Exception as exc:
+                log.debug("Erro lendo %s: %s", ep_norm, exc)
+
+    raise ValueError(
+        "Credenciais Barchart não encontradas. Defina BARCHART_USER e BARCHART_PASS "
+        "no ambiente, .streamlit/secrets.toml ou .env"
+    )
+
+
+# ==============================================================================
+# SÍMBOLO NQ FRONT-MONTH
+# ==============================================================================
+
+
+def _get_nq_contract_month(ref_date: date | None = None) -> tuple[int, int]:
+    """Determina o mês contrato front-month do NQ.
+
+    O NQ segue ciclo trimestral (Mar/H, Jun/M, Sep/U, Dec/Z).
+    O front-month é o PRIMEIRO mês do ciclo após a data de referência,
+    ou o próprio mês se já passou do 8º dia útil ANTES do vencimento.
+
+    Args:
+        ref_date: Data de referência (padrão: hoje).
+
+    Returns:
+        (mês_int, ano_int) ex: (9, 2026) para Sep 2026.
+    """
+    if ref_date is None:
+        ref_date = date.today()
+
+    # Próximo mês do ciclo
+    for month in NQ_MONTH_CYCLE:
+        if month > ref_date.month:
+            return month, ref_date.year
+        if month == ref_date.month:
+            # Verificar se já passou do vencimento (~3ª sexta do mês)
+            # Aproximação: se já passou do dia 15 do mês, considerar próximo
+            if ref_date.day <= 15:
+                return month, ref_date.year
+            # Senão, próximo contrato
+            next_idx = (NQ_MONTH_CYCLE.index(month) + 1) % len(NQ_MONTH_CYCLE)
+            next_month = NQ_MONTH_CYCLE[next_idx]
+            next_year = ref_date.year + (1 if next_idx == 0 else 0)
+            return next_month, next_year
+
+    # Se passou de dezembro, primeiro mês do ano seguinte
+    return NQ_MONTH_CYCLE[0], ref_date.year + 1
+
+
+def resolve_nq_symbol(ref_date: date | None = None) -> str:
+    """Resolve o símbolo Barchart do front-month NQ futures.
+
+    Exemplos:
+        NQU26 (Sep 2026), NQZ26 (Dec 2026), NQH27 (Mar 2027)
+
+    Args:
+        ref_date: Data de referência (padrão: hoje).
+
+    Returns:
+        Símbolo Barchart (ex: "NQU26").
+    """
+    month, year = _get_nq_contract_month(ref_date)
+    month_letter = MONTH_CODES[month]
+    year_suffix = str(year)[-2:]  # "26" para 2026, "27" para 2027
+    symbol = f"NQ{month_letter}{year_suffix}"
+    log.info("resolve_nq_symbol: %s (month=%d/%s, year=%d)", symbol, month, month_letter, year)
+    return symbol
+
+
+def get_nq_option_expiry(symbol: str) -> str:
+    """Determina a data de expiração das opções mensais para um contrato NQ.
+
+    Opções NQ (CME) expiram na 3ª sexta do mês do contrato.
+    Usamos esta data como filtro expiration na API Barchart.
+
+    Args:
+        symbol: Ex: "NQU26" (Sep 2026).
+
+    Returns:
+        Data no formato "YYYY-MM-DD".
+    """
+    # Extrair mês e ano do símbolo
+    month_letter = symbol[2]  # ex: "NQU26" → "U"
+    year_suffix = symbol[3:5]  # ex: "NQU26" → "26"
+
+    # Inverter mapeamento
+    month_num = None
+    for num, letter in MONTH_CODES.items():
+        if letter == month_letter:
+            month_num = num
+            break
+    if month_num is None:
+        raise ValueError(f"Mês inválido no símbolo {symbol}: letra {month_letter}")
+
+    # Ano: 2 dígitos → ano completo
+    base_year = 2000 + int(year_suffix)
+
+    # 3ª sexta do mês
+    # 1º dia do mês
+    first_day = date(base_year, month_num, 1)
+    # Dias até a 1ª sexta
+    days_until_friday = (4 - first_day.weekday()) % 7  # weekday(): Mon=0, Sun=6 → Fri=4
+    first_friday = first_day + timedelta(days=days_until_friday)
+    # 3ª sexta = 1ª sexta + 14 dias
+    third_friday = first_friday + timedelta(weeks=2)
+
+    expiry_str = third_friday.strftime("%Y-%m-%d")
+    log.debug("get_nq_option_expiry: %s → %s (3rd Fri %s)", symbol, expiry_str, third_friday)
+    return expiry_str
+
+
+# ==============================================================================
+# HORÁRIO DA SESSÃO NY
+# ==============================================================================
+
+# Horário da sessão NY em BRT (UTC-3):
+#   Abertura pré-market: 10:30 BRT (9:30 NY)
+#   Fechamento regular: 17:00 BRT (16:00 NY)
+NY_SESSION_START_HOUR = 10  # 10:00 BRT (abertura) - usar 10:30 para mercado regular
+NY_SESSION_START_MIN  = 30  # 10:30 BRT
+NY_SESSION_END_HOUR   = 17  # 17:00 BRT
+NY_SESSION_END_MIN    = 0   # 17:00 BRT
+
+
+def is_in_ny_session(now: datetime | None = None) -> bool:
+    """Verifica se está dentro do horário da sessão NY (10:30-17:00 BRT).
+
+    Args:
+        now: Data/hora atual (padrão: datetime.now()).
+
+    Returns:
+        True se estiver dentro do horário da sessão NY.
+    """
+    if now is None:
+        now = datetime.now()
+    # Verificar dia da semana (seg-sex)
+    if now.weekday() >= 5:  # sábado=5, domingo=6
+        return False
+    # Verificar horário
+    t = now.hour * 60 + now.minute
+    start = NY_SESSION_START_HOUR * 60 + NY_SESSION_START_MIN
+    end   = NY_SESSION_END_HOUR * 60 + NY_SESSION_END_MIN
+    return start <= t < end
+
+
+# ==============================================================================
+# GERENCIADOR DE SESSÃO (SINGLETON)
+# ==============================================================================
+
+
+class BarchartSessionManager:
+    """Singleton de sessão autenticada Barchart via Playwright + requests.
+
+    Modos de operação:
+        - Keep-alive (padrão durante NY session):
+            Browser headless fica ABERTO o dia todo.
+            Cookies são extraídos a cada fetch — zero re-login.
+        - One-shot (fora da NY session ou quando keep_alive=False):
+            Browser abre, login, extrai cookies, fecha.
+            Re-login se cookie expirar (~22s).
+
+    Uso:
+        session = BarchartSessionManager.get_session()
+        df = fetch_barchart_chain("NQU26", "2026-09-17", session)
+        ...
+        BarchartSessionManager.close()  # opcional: força cleanup
+    """
+
+    _instance: BarchartSessionManager | None = None
+    _session_lock = threading_lock = None  # init via __init__
+
+    def __new__(cls) -> BarchartSessionManager:
+        if cls._instance is None:
+            cls._instance = super().__new__(cls)
+            cls._instance._initialized = False
+        return cls._instance
+
+    def __init__(self) -> None:
+        if getattr(self, "_initialized", False):
+            return
+        self._initialized = True
+        self._session: requests.Session | None = None
+        self._login_time: float = 0
+        self._session_ttl: float = 7200  # 2h entre re-login forçado (keep-alive renova cookies)
+        self._creds: tuple[str, str] | None = None
+
+        # Estado do browser persistente (keep-alive)
+        self._playwright = None
+        self._browser = None
+        self._context = None
+        self._page = None
+        self._keep_alive: bool = False
+
+        # Lock para threading
+        if BarchartSessionManager._session_lock is None:
+            try:
+                import threading
+                BarchartSessionManager._session_lock = threading.Lock()
+            except ImportError:
+                class _DummyLock:
+                    def __enter__(self): return None
+                    def __exit__(self, *a): pass
+                BarchartSessionManager._session_lock = _DummyLock()
+        self._lock = BarchartSessionManager._session_lock
+        log.info("BarchartSessionManager: singleton criado")
+
+    # ------------------------------------------------------------------
+    # Propriedades
+    # ------------------------------------------------------------------
+
+    @property
+    def is_authenticated(self) -> bool:
+        """True se a sessão requests está ativa."""
+        if self._session is None:
+            return False
+        if time.time() - self._login_time > self._session_ttl:
+            return False
+        return True
+
+    @property
+    def browser_alive(self) -> bool:
+        """True se o browser persistente está rodando."""
+        return (
+            self._page is not None
+            and self._browser is not None
+            and self._browser.is_connected()
+        )
+
+    # ------------------------------------------------------------------
+    # Refresh de cookies a partir do browser aberto
+    # ------------------------------------------------------------------
+
+    def _refresh_cookies_from_browser(self) -> bool:
+        """Atualiza os cookies da requests.Session a partir do browser headless.
+
+        Chamado a cada fetch quando keep_alive=True para garantir
+        que o token XSRF esteja sempre fresco.
+
+        Returns:
+            True se os cookies foram renovados com sucesso.
+        """
+        if not self.browser_alive or self._context is None:
+            return False
+        try:
+            playwright_cookies = self._context.cookies()
+            if not playwright_cookies:
+                log.warning("refresh_cookies: browser retornou cookies vazio")
+                return False
+
+            self._session = self._session or requests.Session()
+            token_found = False
+            for cookie in playwright_cookies:
+                self._session.cookies.set(cookie["name"], cookie["value"])
+                if cookie["name"] == "XSRF-TOKEN":
+                    token_unquoted = urllib.parse.unquote(cookie["value"])
+                    self._session.headers.update({"x-xsrf-token": token_unquoted})
+                    token_found = True
+
+            if token_found:
+                self._login_time = time.time()
+                log.debug("Cookies renovados do browser persistente (XSRF OK)")
+                return True
+            else:
+                log.warning("refresh_cookies: XSRF-TOKEN ausente nos cookies do browser")
+                return False
+        except Exception as exc:
+            log.debug("refresh_cookies: erro (%s)", exc)
+            return False
+
+    # ------------------------------------------------------------------
+    # Login via Playwright
+    # ------------------------------------------------------------------
+
+    def _do_login(self) -> requests.Session:
+        """Executa login via Playwright e retorna requests.Session autenticada.
+
+        Quando KEEP_ALIVE está ativo (NY session), o browser PERMANECE ABERTO
+        em modo headless para refresh automático de cookies.
+
+        Quando KEEP_ALIVE está inativo, o browser é fechado após extrair cookies.
+        """
+        try:
+            from playwright.sync_api import sync_playwright
+        except ImportError:
+            raise ImportError(
+                "playwright necessário para autenticação Barchart. "
+                "Instale com: pip install playwright && python -m playwright install chromium"
+            )
+
+        if self._creds is None:
+            self._creds = _load_credentials()
+        usuario, senha = self._creds
+
+        self._keep_alive = is_in_ny_session()
+        agora_str = datetime.now().strftime("%H:%M:%S")
+        log.info(
+            "[%s] Login Barchart via Playwright (keep_alive=%s)...",
+            agora_str, self._keep_alive,
+        )
+
+        # Se já temos browser vivo, apenas renovar cookies
+        if self._keep_alive and self.browser_alive:
+            log.info("Browser já está aberto — renovando cookies...")
+            if self._refresh_cookies_from_browser():
+                return self._session  # type: ignore
+            else:
+                log.warning("Browser vivo mas sem cookies — tentando re-login...")
+                self.close()
+
+        session = requests.Session()
+
+        # Abrir Playwright
+        pw = sync_playwright().start()
+        browser = pw.chromium.launch(
+            headless=self._keep_alive,  # headless se for persistente
+            args=[
+                "--no-sandbox",
+                "--disable-blink-features=AutomationControlled",
+            ],
+        )
+        context = browser.new_context(
+            user_agent=(
+                "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
+                "AppleWebKit/537.36 (KHTML, like Gecko) "
+                "Chrome/130.0.0.0 Safari/537.36"
+            ),
+            locale="pt-BR",
+        )
+        page = context.new_page()
+
+        try:
+            # Navegar para login
+            log.info("Navegando para barchart.com/login...")
+            page.goto("https://www.barchart.com/login", wait_until="networkidle")
+            time.sleep(2)
+
+            # Aceitar cookies
+            try:
+                cookie_btn = page.locator(
+                    "button:has-text('Aceitar todos'), "
+                    "button:has-text('Accept all'), "
+                    "button:has-text('Accept All Cookies')"
+                )
+                if cookie_btn.is_visible(timeout=5000):
+                    cookie_btn.click()
+                    log.info("Banner de cookies aceito.")
+                    time.sleep(1)
+            except Exception:
+                pass
+
+            # Verificar se já está logado
+            email_field = page.locator("input[name='email']")
+            if email_field.is_visible(timeout=3000):
+                log.info("Campos de login encontrados — autenticando...")
+                email_field.fill(usuario)
+                page.locator("input[name='password']").fill(senha)
+                page.locator("button[type='submit']").click()
+
+                # Aguardar login
+                login_ok = False
+                for attempt in range(3):
+                    try:
+                        if attempt == 0:
+                            page.wait_for_url("https://www.barchart.com/**", timeout=15000)
+                            login_ok = True
+                            break
+                        elif attempt == 1:
+                            page.wait_for_load_state("networkidle", timeout=15000)
+                            login_ok = True
+                            break
+                        else:
+                            time.sleep(8)
+                            login_ok = True
+                            break
+                    except Exception:
+                        log.debug("Tentativa %d/3 de espera pós-login", attempt + 1)
+                        continue
+
+                if login_ok:
+                    log.info("Login realizado com sucesso.")
+                else:
+                    log.warning("Login pode não ter completado — extraindo cookies mesmo assim.")
+            else:
+                log.info("Sessão Barchart já ativa — reusando cookies.")
+
+            # Extrair cookies da context do Playwright
+            playwright_cookies = context.cookies()
+            ua = page.evaluate("navigator.userAgent")
+            session.headers.update({"User-Agent": ua})
+
+            token_found = False
+            for cookie in playwright_cookies:
+                session.cookies.set(cookie["name"], cookie["value"])
+                if cookie["name"] == "XSRF-TOKEN":
+                    token_unquoted = urllib.parse.unquote(cookie["value"])
+                    session.headers.update({"x-xsrf-token": token_unquoted})
+                    token_found = True
+                    log.info("XSRF-TOKEN extraído com sucesso.")
+
+            if not token_found:
+                raise RuntimeError(
+                    "XSRF-TOKEN não encontrado nos cookies — login pode ter falhado"
+                )
+
+            self._session = session
+            self._login_time = time.time()
+
+            # ── KEEP ALIVE: manter browser aberto ──────────────────────
+            if self._keep_alive:
+                self._playwright = pw
+                self._browser = browser
+                self._context = context
+                self._page = page
+                # Navegar para página de futuros (mantém sessão ativa)
+                try:
+                    page.goto(
+                        "https://www.barchart.com/futures/quotes/NQU26/options",
+                        wait_until="domcontentloaded",
+                    )
+                except Exception:
+                    pass
+                log.info(
+                    "Browser persistente MANTIDO ABERTO (headless). "
+                    "Cookies serão renovados automaticamente."
+                )
+            else:
+                # Modo one-shot: fechar browser
+                try:
+                    context.close()
+                    browser.close()
+                    pw.stop()
+                    log.debug("Browser encerrado (modo one-shot).")
+                except Exception:
+                    pass
+
+            log.info("Login Barchart concluído (keep_alive=%s).", self._keep_alive)
+            return session
+
+        except Exception as exc:
+            log.error("Falha no login Barchart: %s", exc)
+            # Garantir cleanup em caso de erro
+            try:
+                context.close()
+                browser.close()
+                pw.stop()
+            except Exception:
+                pass
+            raise
+
+    # ------------------------------------------------------------------
+    # Método público — get_session
+    # ------------------------------------------------------------------
+
+    def get_session(self, force: bool = False) -> requests.Session:
+        """Retorna sessão autenticada (renova se expirada).
+
+        No modo keep_alive, os cookies são renovados do browser
+        automaticamente sem re-login.
+
+        Args:
+            force: Se True, força renovação mesmo se sessão ainda é válida.
+
+        Returns:
+            requests.Session autenticada.
+        """
+        with self._lock:
+            # Se keep_alive ativo, renovar cookies do browser antes de decidir
+            if self._keep_alive and self.browser_alive and not force:
+                self._refresh_cookies_from_browser()
+                if self.is_authenticated:
+                    return self._session  # type: ignore
+
+            if force or not self.is_authenticated:
+                log.info("Obtendo nova sessão Barchart...")
+                return self._do_login()
+            return self._session  # type: ignore
+
+    # ------------------------------------------------------------------
+    # Close — cleanup do browser persistente
+    # ------------------------------------------------------------------
+
+    def close(self) -> None:
+        """Fecha o browser persistente (se aberto) e limpa recursos.
+
+        Chamar ao final da sessão NY (17:00 BRT) ou quando não precisar mais
+        dos dados Barchart.
+        """
+        with self._lock:
+            if self._page is not None:
+                try:
+                    self._page.close()
+                except Exception:
+                    pass
+                self._page = None
+            if self._context is not None:
+                try:
+                    self._context.close()
+                except Exception:
+                    pass
+                self._context = None
+            if self._browser is not None:
+                try:
+                    if self._browser.is_connected():
+                        self._browser.close()
+                except Exception:
+                    pass
+                self._browser = None
+            if self._playwright is not None:
+                try:
+                    self._playwright.stop()
+                except Exception:
+                    pass
+                self._playwright = None
+            self._keep_alive = False
+            log.info("Browser persistente Barchart encerrado.")
+
+    # ------------------------------------------------------------------
+    # Métodos estáticos de classe
+    # ------------------------------------------------------------------
+
+    @classmethod
+    def get_session_static(cls, force: bool = False) -> requests.Session:
+        """Acesso estático ao singleton."""
+        if cls._instance is None:
+            cls._instance = cls()
+        return cls._instance.get_session(force)
+
+    @classmethod
+    def close_static(cls) -> None:
+        """Acesso estático para fechar o browser."""
+        if cls._instance is not None:
+            cls._instance.close()
+
+
+# ==============================================================================
+# FETCH — dados brutos da API Barchart
+# ==============================================================================
+
+
+def _parse_strike(strike_display: str) -> tuple[float, str]:
+    """Parse do campo strike do Barchart para valor numérico + tipo.
+
+    O Barchart codifica o tipo no display: "21,000.00C" ou "21,000.00P".
+    O campo raw tem o strike como int, mas não tem o tipo.
+
+    Args:
+        strike_display: String do campo "strike" (ex: "21,000.00C").
+
+    Returns:
+        (strike_numérico, option_type) — ex: (21000.0, "call") ou (21000.0, "put").
+    """
+    s = str(strike_display).replace(",", "").strip()
+    if s.endswith("C"):
+        return float(s[:-1]), "call"
+    elif s.endswith("P"):
+        return float(s[:-1]), "put"
+    else:
+        # Sem sufixo — tentar inferir (não deve acontecer)
+        log.warning("Strike sem tipo C/P: %s", strike_display)
+        return float(s), "call"
+
+
+def _parse_barchart_item(item: dict) -> dict[str, Any] | None:
+    """Converte um item da API Barchart para formato bruto padronizado.
+
+    Args:
+        item: Item do array data[""] da resposta Barchart.
+
+    Returns:
+        Dict com campos: strike, option_type, expiration, dte,
+        open_interest, volume, implied_volatility, delta, gamma,
+        bid_price, ask_price, last_price, trade_time.
+        None se o item for inválido.
+    """
+    raw = item.get("raw", item)  # fallback se não tiver sub-objeto raw
+
+    # Parse strike
+    strike_display = item.get("strike", "")
+    if not strike_display:
+        return None
+    try:
+        strike, opt_type = _parse_strike(strike_display)
+    except (ValueError, TypeError):
+        log.warning("Strike inválido: %s", strike_display)
+        return None
+
+    # Extrair valores do raw (ou do item se raw não existir)
+    def _get(key: str, default: Any = 0) -> Any:
+        val = raw.get(key, default)
+        if val is None:
+            return default
+        return val
+
+    # OI e volume podem ser None
+    oi   = _get("openInterest", None)
+    vol  = _get("volume", None)
+    iv   = _get("optImpliedVolatility", 0.30)
+
+    return {
+        "strike":             strike,
+        "option_type":        opt_type,
+        "expiration":         None,  # preenchido externamente
+        "dte":                None,  # preenchido externamente
+        "open_interest":      oi if oi is not None else 0,
+        "volume":             vol if vol is not None else 0,
+        "implied_volatility": max(iv, 0.05) if iv else 0.30,
+        "delta":              _get("delta", 0),
+        "gamma":              _get("gamma", 0),
+        "theta":              _get("theta", 0),
+        "vega":               _get("vega", 0),
+        "bid_price":          max(float(_get("bidPrice", 0)), 0),
+        "ask_price":          max(float(_get("askPrice", 0)), 0),
+        "last_price":         _get("lastPrice", 0),
+        "trade_time":         _get("tradeTime", 0),
+    }
+
+
+def _get_quarterly_expirations(symbol: str) -> list[str]:
+    """Gera datas de expiração trimestrais para um símbolo NQ.
+
+    Partindo do mês do símbolo, gera as próximas 4 expirações trimestrais
+    (3ª sexta de cada mês do ciclo).
+
+    Args:
+        symbol: Ex: "NQU26" (Sep 2026).
+
+    Returns:
+        Lista de strings "YYYY-MM-DD" para as 4 próximas expirações.
+    """
+    # Extrair mês e ano do símbolo
+    month_letter = symbol[2]
+    year_suffix = symbol[3:5]
+    month_num = None
+    for num, letter in MONTH_CODES.items():
+        if letter == month_letter:
+            month_num = num
+            break
+    base_year = 2000 + int(year_suffix)
+
+    # Encontrar o índice do mês no ciclo trimestral
+    cycle_idx = NQ_MONTH_CYCLE.index(month_num) if month_num in NQ_MONTH_CYCLE else 0
+
+    expirations = []
+    for i in range(4):
+        idx = (cycle_idx + i) % len(NQ_MONTH_CYCLE)
+        y = base_year + ((cycle_idx + i) // len(NQ_MONTH_CYCLE))
+        m = NQ_MONTH_CYCLE[idx]
+        expirations.append(get_nq_option_expiry(f"NQ{MONTH_CODES[m]}{str(y)[-2:]}"))
+
+    return expirations
+
+
+def fetch_barchart_chain(
+    symbol: str | None = None,
+    expiration: str | None = None,
+    session: requests.Session | None = None,
+    expirations: list[str] | None = None,
+) -> tuple[pd.DataFrame, float]:
+    """Obtém a chain de opções NQ via API Barchart (múltiplas expirações).
+
+    Busca automaticamente as 4 próximas expirações trimestrais e combina
+    em um único DataFrame. Isso garante dados de OI/volume completos para
+    os cálculos de GEX/DEX.
+
+    Args:
+        symbol: Símbolo Barchart (ex: "NQU26"). Padrão: front-month detectado.
+        expiration: (DEPRECATED) Usar expirations. Se fornecido, busca apenas esta data.
+        session: Sessão autenticada. Padrão: BarchartSessionManager singleton.
+        expirations: Lista de datas "YYYY-MM-DD". Padrão: 4 trimestres à frente.
+
+    Returns:
+        (df_raw, spot): DataFrame combinado com dados de TODAS as expirações.
+            spot é sempre 0 (vem do yfinance separadamente).
+
+    Raises:
+        RuntimeError: Se a API retornar erro ou dados vazios para todas as expirações.
+    """
+    if symbol is None:
+        symbol = resolve_nq_symbol()
+    if session is None:
+        try:
+            session = BarchartSessionManager.get_session_static()
+        except (ImportError, ValueError) as exc:
+            raise RuntimeError(
+                f"Não foi possível obter sessão Barchart: {exc}. "
+                f"Configure credenciais ou use fallback QQQ scaling."
+            )
+
+    # Determinar lista de expirações
+    if expiration is not None:
+        # Modo legado: expiration única
+        exp_list = [expiration]
+    elif expirations is not None:
+        exp_list = expirations
+    else:
+        # Padrão: 4 expirações trimestrais
+        exp_list = _get_quarterly_expirations(symbol)
+
+    referer = f"https://www.barchart.com/futures/quotes/{symbol}/options"
+    session.headers.update({"Referer": referer})
+
+    all_parsed: list[dict] = []
+    now = pd.Timestamp.now().normalize()
+
+    for exp in exp_list:
+        url = (
+            f"https://www.barchart.com/proxies/core-api/v1/quotes/get"
+            f"?symbol={symbol}"
+            f"&list=futures.options"
+            f"&fields={BARCHART_FIELDS}"
+            f"&groupBy=optionType"
+            f"&orderBy=strike&orderDir=asc"
+            f"&raw=1"
+            f"&expiration={exp}"
+        )
+
+        log.debug("Fetching Barchart: %s exp=%s", symbol, exp)
+
+        # Rate limiting
+        time.sleep(random.uniform(RATE_LIMIT_MIN, RATE_LIMIT_MAX))
+
+        try:
+            resp = session.get(url, timeout=REQUEST_TIMEOUT)
+        except requests.exceptions.RequestException as exc:
+            if len(exp_list) == 1:
+                raise RuntimeError(f"Erro HTTP na API Barchart: {exc}")
+            log.warning("Barchart: erro HTTP em %s (%s), pulando...", exp, exc)
+            continue
+
+        if resp.status_code == 401:
+            # Tentar renovar sessão
+            log.warning("Barchart 401 em %s — renovando sessão...", exp)
+            try:
+                session = BarchartSessionManager.get_session_static(force=True)
+                session.headers.update({"Referer": referer})
+                time.sleep(random.uniform(RATE_LIMIT_MIN, RATE_LIMIT_MAX))
+                resp = session.get(url, timeout=REQUEST_TIMEOUT)
+            except Exception as exc:
+                if len(exp_list) == 1:
+                    raise RuntimeError(f"Barchart: renovação de sessão falhou ({exc})")
+                log.warning("Barchart: renovação falhou em %s (%s), pulando...", exp, exc)
+                continue
+
+        if resp.status_code != 200:
+            if len(exp_list) == 1:
+                raise RuntimeError(
+                    f"Barchart API retornou status {resp.status_code} para {symbol} exp={exp}"
+                )
+            log.warning("Barchart: status %d em %s, pulando...", resp.status_code, exp)
+            continue
+
+        try:
+            data = resp.json()
+        except json.JSONDecodeError:
+            log.warning("Barchart: resposta inválida em %s, pulando...", exp)
+            continue
+
+        # Extrair items
+        raw_data = data.get("data", {})
+        if isinstance(raw_data, dict):
+            items = raw_data.get("", raw_data.get(list(raw_data.keys())[0], []))
+        elif isinstance(raw_data, list):
+            items = raw_data
+        else:
+            items = []
+
+        if not items:
+            log.debug("Barchart: dados vazios para %s exp=%s", symbol, exp)
+            continue
+
+        # Calcular DTE
+        exp_dt = pd.to_datetime(exp).normalize()
+        dte = max(0, (exp_dt - now).days)
+
+        # Parsear itens
+        for item in items:
+            record = _parse_barchart_item(item)
+            if record is None:
+                continue
+            record["expiration"] = exp_dt
+            record["dte"] = dte
+            all_parsed.append(record)
+
+        log.info(
+            "%s exp=%s: %d items (dte=%d)  calls=%d puts=%d  OI>0=%d bid>0=%d",
+            symbol, exp, len(items), dte,
+            sum(1 for i in items if str(i.get("strike", "")).endswith("C")),
+            sum(1 for i in items if str(i.get("strike", "")).endswith("P")),
+            sum(1 for p in all_parsed[-len(items):] if p["open_interest"] > 0),
+            sum(1 for p in all_parsed[-len(items):] if p["bid_price"] > 0),
+        )
+
+    if not all_parsed:
+        raise RuntimeError(
+            f"Barchart: nenhum dado obtido para {symbol} "
+            f"(expirações testadas: {exp_list})"
+        )
+
+    df = pd.DataFrame(all_parsed)
+
+    log.info(
+        "Barchart chain TOTAL: %s  %d linhas  %d expirações  "
+        "DTEs=%s  OI>0=%d/%d",
+        symbol, len(df), len(exp_list),
+        sorted(df["dte"].unique()),
+        (df["open_interest"] > 0).sum(),
+        len(df),
+    )
+
+    return df, 0.0  # spot não vem da API
+
+
+# ==============================================================================
+# PREPARE — normaliza DataFrame Barchart para pipeline cboe_server_v2
+# ==============================================================================
+
+
+def prepare_barchart_chain(df_raw: pd.DataFrame, spot: float) -> pd.DataFrame:
+    """Normaliza DataFrame Barchart para o formato esperado pelo pipeline.
+
+    O pipeline existente (calc_dex_levels, calc_gex_levels, FlowCalculator)
+    espera um DataFrame com colunas pivoted por call/put.
+
+    Esta função:
+        1. Converte linhas individuais (1 por opção) para formato pivoted
+           (1 linha por strike+expiration, com colunas call_*/put_*)
+        2. Preenche gammas zerados via Black-Scholes (reusa lógica existente)
+        3. Garante put_delta ≤ 0
+
+    Args:
+        df_raw: DataFrame do fetch_barchart_chain().
+        spot: Preço spot do futuro NQ (de yfinance ou outra fonte).
+
+    Returns:
+        DataFrame normalizado com colunas:
+            strike, expiration, dte,
+            call_oi, call_vol, call_iv, call_delta, call_gamma,
+            put_oi, put_vol, put_iv, put_delta (≤ 0), put_gamma.
+    """
+    now = pd.Timestamp.now().normalize()
+
+    # Pivot: agrupar calls e puts por (strike, expiration)
+    strike_exp_map: dict = {}
+
+    for _, row in df_raw.iterrows():
+        strike   = float(row["strike"])
+        exp_dt   = row["expiration"]
+        dte_val  = int(row.get("dte", 0)) if pd.notna(row.get("dte")) else max(0, (exp_dt - now).days) if exp_dt else 0
+        opt_type = str(row.get("option_type", "")).lower()
+
+        key = (strike, exp_dt)
+        if key not in strike_exp_map:
+            strike_exp_map[key] = {
+                "strike":     strike,
+                "expiration": exp_dt,
+                "dte":        dte_val,
+                "call_oi":    0.0, "call_vol":   0.0, "call_iv":    0.30,
+                "call_delta": 0.0, "call_gamma": 0.0,
+                "put_oi":     0.0, "put_vol":    0.0, "put_iv":     0.30,
+                "put_delta":  0.0, "put_gamma":  0.0,
+            }
+
+        oi    = float(row.get("open_interest", 0) or 0)
+        vol   = float(row.get("volume",        0) or 0)
+        iv    = float(row.get("implied_volatility", 0.30) or 0.30)
+        delta = float(row.get("delta",         0) or 0)
+        gamma = float(row.get("gamma",         0) or 0)
+        iv    = iv if iv > 0 else 0.30
+
+        entry = strike_exp_map[key]
+        if opt_type == "call":
+            entry["call_oi"]    = oi
+            entry["call_vol"]   = vol
+            entry["call_iv"]    = iv
+            entry["call_delta"] = delta
+            entry["call_gamma"] = gamma
+        elif opt_type == "put":
+            entry["put_oi"]    = oi
+            entry["put_vol"]   = vol
+            entry["put_iv"]    = iv
+            entry["put_delta"] = -abs(delta)  # REGRA: put_delta ≤ 0
+            entry["put_gamma"] = gamma
+
+    df = pd.DataFrame(list(strike_exp_map.values()))
+
+    if df.empty:
+        log.warning("prepare_barchart_chain: DataFrame vazio após pivot")
+        return df
+
+    # Preencher NaN numéricos com 0
+    id_cols = {"strike", "expiration", "dte"}
+    for col in df.columns:
+        if col not in id_cols:
+            df[col] = pd.to_numeric(df[col], errors="coerce").fillna(0.0)
+
+    # Garantir put_delta ≤ 0 (defesa dupla)
+    df["put_delta"] = -df["put_delta"].abs()
+
+    # Flags para BS recalculado
+    df["call_gamma_is_bs"] = False
+    df["put_gamma_is_bs"]  = False
+
+    # Preencher gammas zerados via Black-Scholes
+    # (importa a função do módulo principal ou implementa local)
+    df = _recalculate_gamma_bs_local(df, spot)
+
+    # Ordenar por expiration, strike
+    df = df.sort_values(["expiration", "strike"]).reset_index(drop=True)
+
+    log.info(
+        "prepare_barchart_chain: %d strike×exp combinações, DTEs únicos: %s",
+        len(df), sorted(df["dte"].unique()),
+    )
+    return df
+
+
+def _recalculate_gamma_bs_local(df: pd.DataFrame, spot: float) -> pd.DataFrame:
+    """Preenche gammas zerados via Black-Scholes (cópia do cboe_server_v2).
+
+    Quando a Barchart não retorna gamma (zero), calcula via BS.
+    Isso garante que strikes deep OTM tenham gamma estimado.
+    """
+    RISK_FREE = 0.05
+
+    def _norm_pdf(x: float) -> float:
+        return math.exp(-0.5 * x * x) / math.sqrt(2.0 * math.pi)
+
+    def _norm_cdf(x: float) -> float:
+        return 0.5 * (1.0 + math.erf(x / math.sqrt(2.0)))
+
+    for side_marker, side_bs in [("call", "call"), ("put", "put")]:
+        gamma_col = f"{side_bs}_gamma"
+        iv_col    = f"{side_bs}_iv"
+        delta_col = f"{side_bs}_delta"
+        is_bs_col = f"{side_bs}_gamma_is_bs"
+
+        for idx in df.index:
+            if df.loc[idx, gamma_col] > 0:
+                continue
+            K   = df.loc[idx, "strike"]
+            dte_val = max(int(df.loc[idx, "dte"]), 1)
+            T   = dte_val / 365.0
+            sqrt_T = math.sqrt(T)
+            iv  = max(0.05, min(float(df.loc[idx, iv_col]) or 0.30, 2.0))
+
+            if iv <= 0 or T <= 0:
+                continue
+
+            try:
+                d1 = (math.log(spot / K) + (RISK_FREE + 0.5 * iv**2) * T) / (iv * sqrt_T)
+                gamma_bs = _norm_pdf(d1) / (spot * iv * sqrt_T)
+
+                if side_bs == "call":
+                    delta_bs = _norm_cdf(d1)
+                else:
+                    delta_bs = -_norm_cdf(-d1)
+
+                df.loc[idx, gamma_col] = gamma_bs
+                df.loc[idx, delta_col] = delta_bs
+                df.loc[idx, is_bs_col] = True
+            except (ValueError, ZeroDivisionError, OverflowError):
+                continue
+
+    return df
+
+
+# ==============================================================================
+# TESTE RÁPIDO
+# ==============================================================================
+
+
+def test_parse_samples() -> None:
+    """Testa o parser contra os JSONs de amostra."""
+    import glob as _glob
+
+    sample_dir = r"D:\SPECT\scripts\5dtenasdaq\dados"
+    samples = _glob.glob(os.path.join(sample_dir, "MM*.json"))
+    if not samples:
+        log.warning("Nenhuma amostra encontrada em %s", sample_dir)
+        return
+
+    sample = samples[0]
+    log.info("Testando parser com amostra: %s", os.path.basename(sample))
+    with open(sample) as f:
+        data = json.load(f)
+
+    items = data.get("data", {}).get("", [])
+    log.info("Amostra: %d items", len(items))
+
+    parsed = [_parse_barchart_item(item) for item in items]
+    parsed = [p for p in parsed if p is not None]
+    log.info("Parseados: %d items", len(parsed))
+
+    if parsed:
+        log.info("Primeiro: strike=%.0f type=%s delta=%.4f gamma=%.6f",
+                 parsed[0]["strike"], parsed[0]["option_type"],
+                 parsed[0]["delta"], parsed[0]["gamma"])
+        calls = sum(1 for p in parsed if p["option_type"] == "call")
+        puts  = sum(1 for p in parsed if p["option_type"] == "put")
+        log.info("Calls=%d Puts=%d", calls, puts)
+
+    # Test prepare
+    df_raw = pd.DataFrame(parsed)
+    df = prepare_barchart_chain(df_raw, spot=28500.0)
+    log.info("Prepare result: %d linhas, colunas=%s", len(df), list(df.columns))
+    if not df.empty:
+        log.info("Strike range: %.0f - %.0f", df["strike"].min(), df["strike"].max())
+        log.info("Calls com gamma: %d", (df["call_gamma"] > 0).sum())
+        log.info("Puts com gamma: %d", (df["put_gamma"] > 0).sum())
+
+    log.info("Teste de parser concluído.")
+
+
+if __name__ == "__main__":
+    logging.basicConfig(
+        level=logging.INFO,
+        format="%(asctime)s [%(levelname)s] %(message)s",
+    )
+    log.info("=== Barchart Client ===")
+    log.info("Símbolo front-month NQ: %s", resolve_nq_symbol())
+    log.info("Expiry: %s", get_nq_option_expiry(resolve_nq_symbol()))
+    test_parse_samples()
+    log.info("=== Fim ===")

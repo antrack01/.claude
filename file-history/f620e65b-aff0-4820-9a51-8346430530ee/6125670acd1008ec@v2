@@ -1,0 +1,54 @@
+---
+name: sessao-25jul2026-calibracao
+description: Sessão 25/Jul — validação de calibração empírica por-campo contra 867 captures de 24/Jul; descoberta de que 26/34 campos são STRUCTURAL não escalares
+metadata:
+  type: session_resume
+  date: 2026-07-25
+---
+
+# Sessão 25/Jul — Calibração empírica por-campo contra capturas reais
+
+## Contexto de partida
+Pergunta: a API é GexBot — deveria se comportar conforme a empresa descreve. Valid fórmula teórica (S²) vs baseada em capturas reais. Decidimos refazer validação com dados reais de 23+24/Jul e adotar calibração por-campo em branch separada (`calibration/v4`), critério = mais próximo possível da API.
+
+## Dados confirmados
+- `captura_continua/2026-07-24`: **366 snapshots pareados** (dedup por `ts_orig`; 34 campos×366 = 12.444 linhas em `tools/_paired.jsonl`). QQQ não serve ORIG → só NQ_NDX calibrável.
+- Pareamento por timestamp interno (`orderflow.timestamp`), Δt típico ~9s, ⚠️ Δspot intrínseco ~137pts (0.5%) entre orig/nosso mesmo ts.
+- 23/Jul: 697 orig (holdout OOS).
+
+## Harness criado (tools/, branch calibration/v4)
+- `pair_captures.py` — pareio temporal nearest-timestamp com dedup por ts_orig, split cal/hold 65/35 temporal
+- `regressao_por_campo.py` — ganho por **mediana do ratio** (não Theil-Sen cego) + teste de **multiplicatividade** (var=IQR/mediana; <2.0 = multiplicativo) + sign-agreement + Spearman + holdout robusto (rel-dev da mediana ratio)
+- Producão: `calibration_<date>.json` + `_regression_report.json`
+
+## 🚨 DESCOBERTA CRÍTICA — refoca todo o trabalho
+Após rodar em 24/Jul, 34 campos classificam:
+- **8 ALIGNED** (gain≈1.0, já corretos): `o_mlgamma,o_msgamma,z_mlgamma,z_msgamma,one_mcall,one_mput,zero_mcall,zero_mput` → níveis de strike batem 100% API. **Scale escalar não muda nada aqui**.
+- **0 FLIPPED** puros.
+- **26 STRUCTURAL** (escala escalar NÃO resolve; precisa fix de fórmula, não scale):
+  - `ogr`: hold_dev 208% — nosso varies **-4040 a +520** vs orig **-98 a -33**. Cruza zero (R6 estrutural).
+  - `zgr, zcvr, zvanna, ovanna, zcharm, ocvr, ocharm`: R1 (sem scale) + R5 (charm `2√T`) + sinal
+  - `agg_dex, agg_call_dex, agg_put_dex, net_*_dex, one_*_dex`: sp≈1.00 mas Spearman negativo → nãomultiplicativos
+  - `gexoflow/dexoflow/cvroflow`: var 100-490× → nãomultiplicativos
+
+**Implicação:** a hipótese "trocar /9,/113 por tabela escalar por-campo" só ajuda os 8 já-OK. Para 26/34 campos, **tem que mudar fórmula no código v4** primeiro (R2 diferenciação zgr/ogr, R5 charm, R1 scale de second-order, R6 ogr magnitude/cross-zero), e só DEPOIS medir o resíduo de escala. O P3 do plano recalibrado parte das correções estruturais.
+
+## Teste empírico de sinais (substituiu research "dealer/holder")
+400 snaps 24/Jul NQ_NDX: `ocvr`=5% (inversão systematica), `agg_call_dex/agg_put_dex`=100% (correto), `zgr/zcvr/vanna/flows`=32-69% **misto** (zero-cross estrutural difere, não flip). Não há "inverter tudo para holder".
+
+## Fórmula da indústria: gexbot.com documenta GEX = gamma×OI×S². Nosso server usa gamma×OI×S×0.01 (escalar linear). Research da indústria ainda pendente — mas o teste empírico tornou a decisão de sinal independente dela.
+
+## Estado dos arquivos
+- Repo git iniciado em `novo-servidor/`, baseline v3.1 commitado em `main` (f61a42a), trabalho em `calibration/v4`.
+- `.gitignore` exclui `.env` (credenciais Barchart), `__pycache__`, `proxy_dumps`, `ATUALIZAÇÕES/`, `*.bak`, `orig_qqq.json`.
+
+## Pendências
+- P3: aplicar fixes estruturais PRIMEIRO (R5, R1, R2, R6) em v4; só então medir resíduo de escala
+- P2 (test_sinal.py isolado): parcialmente coberto pelo diagnóstico de sinais da regressão; janela móvel 30 ainda a formalizar
+- P4: validação offline em 23+24/Jul (OOS) + live A/B 8081 vs 8082 NT8
+- Research da indústria em background — pode trazer fórmula teórica S² que dispensaria calibração parcial
+
+## Sessões relacionadas
+- [[sessao-24jul2026-noite]] — anterior (v3.1 ativa)
+- [[startup-guide]] — guia de startup
+- [[api-gexbot-referencia]] — contrato API; este achado reescreve §4.3

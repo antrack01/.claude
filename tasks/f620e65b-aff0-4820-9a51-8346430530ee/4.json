@@ -1,0 +1,14 @@
+{
+  "id": "4",
+  "subject": "P3 — fixes v4: R5, R1, R4, R6 + field_table.py",
+  "description": "Na branch calibration/v4: charm 2√T→2T (R5), scale second-order greeks (R1), agg_dex NQ (R4), tabela por-campo substitui _flow_scales (R6). Novos field_table.py + calibration_v4.json + cboe_server_v4.py porta 8082.",
+  "activeForm": "Aplicando fixes na v4",
+  "status": "completed",
+  "blocks": [
+    "5"
+  ],
+  "blockedBy": [
+    "2",
+    "3"
+  ]
+}

@@ -1,0 +1,811 @@
+"""
+cboe_server_v2.py — Novo Servidor RTI-Local (reescrito)
+Workstation: SPECT | Data: 17/Jul/2026 | Versao: 3.0
+Replica localmente o contrato da API GexBot usando OpenBB CBOE.
+"""
+
+import argparse
+import csv
+import json
+import logging
+import math
+import os
+import sys
+import threading
+import time
+from datetime import datetime, timezone
+from http.server import HTTPServer, BaseHTTPRequestHandler
+from urllib.parse import urlparse, parse_qs
+import numpy as np
+import pandas as pd
+
+# ---------------------------------------------------------------------------
+# CONSTANTES
+# ---------------------------------------------------------------------------
+CONTRACT_MULT = 1.0
+NET_GEX_MULT = 1.0
+PERCENTIL_LIQ = 0.20
+PUTS_NEGATIVE_SIGN = True
+MAX_CSV_ROWS = 25000
+DEFAULT_REFRESH = 60
+RATIO_NDX_QQQ_FALLBACK = 41.3562
+USE_QQQ_PROXY = True
+CSV_DIR = r"D:\SPECT\RTI-Local"
+DEFAULT_PORT = 8081
+
+# ---------------------------------------------------------------------------
+# LOGGING
+# ---------------------------------------------------------------------------
+logger = logging.getLogger("cboe_server_v2")
+_log_handler = logging.StreamHandler(sys.stdout)
+_log_handler.setFormatter(logging.Formatter(
+    "%(asctime)s [%(levelname)s] %(name)s: %(message)s",
+    datefmt="%H:%M:%S",
+))
+logger.addHandler(_log_handler)
+logger.setLevel(logging.INFO)
+
+# ---------------------------------------------------------------------------
+# HELPER FUNCTIONS
+# ---------------------------------------------------------------------------
+
+def _norm_pdf(x: float) -> float:
+    """Standard normal probability density function."""
+    return math.exp(-0.5 * x * x) / math.sqrt(2.0 * math.pi)
+
+
+def _zero_cross_x(xs, ys):
+    """
+    Linear interpolation of zero crossing.
+
+    Parameters
+    ----------
+    xs : array-like
+        X-axis values (monotonic).
+    ys : array-like
+        Y-axis values.
+
+    Returns
+    -------
+    (x, crossed) : (float, bool)
+        Interpolated zero crossing, and True if a crossing was found.
+    """
+    for i in range(len(ys) - 1):
+        if ys[i] == 0.0:
+            return (float(xs[i]), True)
+        if ys[i] * ys[i + 1] < 0:
+            x0, x1 = float(xs[i]), float(xs[i + 1])
+            y0, y1 = float(ys[i]), float(ys[i + 1])
+            t = -y0 / (y1 - y0)
+            return (x0 + t * (x1 - x0), True)
+    return (0.0, False)
+
+
+_id_lock = threading.Lock()
+_id_counter = 10000000
+
+
+def _next_id() -> int:
+    """Thread-safe counter starting at 10000000."""
+    global _id_counter
+    with _id_lock:
+        current = _id_counter
+        _id_counter += 1
+    return current
+
+
+def _empty_result() -> dict:
+    """Return a dict with all numeric fields set to 0.0."""
+    return {
+        # walls
+        "call_wall_oi": 0.0,
+        "put_wall_oi": 0.0,
+        "call_wall_vol": 0.0,
+        "put_wall_vol": 0.0,
+        "zero_mcall": 0.0,
+        "zero_mput": 0.0,
+        "mpos_oi": 0.0,
+        "mneg_oi": 0.0,
+        # gex curve
+        "gamma_flip_dinamico": 0.0,
+        "major_pos_vol": 0.0,
+        "major_neg_vol": 0.0,
+        # structural
+        "zero_gamma": 0.0,
+        "gamma_flip_estrutural": 0.0,
+        "delta_flip_oi": 0.0,
+        # gex levels (wrapper)
+        "z_mlgamma": 0.0,
+        "z_msgamma": 0.0,
+        "net_gex_vol": 0.0,
+        # dex
+        "agg_call_dex": 0.0,
+        "agg_put_dex": 0.0,
+        "net_dex": 0.0,
+        "net_call_dex": 0.0,
+        "net_put_dex": 0.0,
+        # overnight
+        "o_mlgamma": 0.0,
+        "o_msgamma": 0.0,
+        "one_mcall": 0.0,
+        "one_mput": 0.0,
+        "one_agg_dex": 0.0,
+    }
+
+
+# ---------------------------------------------------------------------------
+# fetch_cboe_chain
+# ---------------------------------------------------------------------------
+
+def fetch_cboe_chain(symbol: str):
+    """
+    Fetch options chain from CBOE via OpenBB.
+
+    Parameters
+    ----------
+    symbol : str
+        Ticker symbol (e.g. "SPX", "QQQ").
+
+    Returns
+    -------
+    (df_raw, spot) : (pd.DataFrame, float)
+        Raw chain DataFrame and the underlying spot price.
+    """
+    try:
+        import openbb
+        obb = openbb.OpenBB()
+        result = obb.derivatives.options.chains(symbol=symbol, provider="cboe")
+        df_raw = result.to_df()
+    except Exception as exc:
+        logger.error("fetch_cboe_chain(%s) raised: %s", symbol, exc)
+        raise
+
+    if df_raw is None or df_raw.empty:
+        logger.warning("fetch_cboe_chain(%s): empty result", symbol)
+        return df_raw, 0.0
+
+    # Extract spot price from underlying_price column
+    spot = 0.0
+    if "underlying_price" in df_raw.columns:
+        try:
+            spot = float(df_raw["underlying_price"].dropna().iloc[0])
+        except (IndexError, ValueError, TypeError):
+            spot = 0.0
+
+    logger.info("Fetched %d rows for %s — spot = %.2f", len(df_raw), symbol, spot)
+    return df_raw, spot
+
+
+# ---------------------------------------------------------------------------
+# prepare_chain
+# ---------------------------------------------------------------------------
+
+def prepare_chain(df_raw: pd.DataFrame, spot: float) -> pd.DataFrame:
+    """
+    Pivot raw CBOE chain by option_type, creating separate call/put columns.
+
+    Keeps only strikes that have **both** call and put data.  Adds a *dte*
+    column (days-to-expiration).
+
+    Returns
+    -------
+    DataFrame with columns:
+        strike, expiration, dte,
+        call_gamma, put_gamma,
+        call_delta, put_delta,
+        call_oi,   put_oi,
+        call_vol,  put_vol,
+        call_iv,   put_iv
+    """
+    if df_raw is None or df_raw.empty:
+        logger.warning("prepare_chain: empty input")
+        return pd.DataFrame()
+
+    # ---- helper column-rename map for CBOE aliases -------------------------
+    col_aliases = {
+        "open_interest": ["open_interest", "oi", "openinterest"],
+        "implied_volatility": ["implied_volatility", "iv", "impliedvol",
+                               "implied_vol"],
+    }
+    for target, alts in col_aliases.items():
+        if target not in df_raw.columns:
+            for alt in alts:
+                if alt in df_raw.columns:
+                    df_raw = df_raw.rename(columns={alt: target})
+                    break
+
+    # columns we actually need
+    keep = ["strike", "expiration", "option_type",
+            "gamma", "delta", "open_interest", "volume",
+            "implied_volatility"]
+    available = [c for c in keep if c in df_raw.columns]
+    missing = [c for c in keep if c not in available]
+    if missing:
+        logger.warning("prepare_chain: missing columns %s — filling with 0", missing)
+
+    df = df_raw[available].copy()
+
+    # ---- coerce to numeric ------------------------------------------------
+    num_cols = ["gamma", "delta", "open_interest", "volume", "implied_volatility"]
+    for col in num_cols:
+        if col in df.columns:
+            df[col] = pd.to_numeric(df[col], errors="coerce").fillna(0.0)
+        else:
+            df[col] = 0.0
+
+    # ---- apply PUTS_NEGATIVE_SIGN to put gamma & delta --------------------
+    if PUTS_NEGATIVE_SIGN:
+        put_idx = df["option_type"].str.lower() == "put"
+        for col in ("gamma", "delta"):
+            if col in df.columns:
+                df.loc[put_idx, col] = -df.loc[put_idx, col].abs()
+
+    # ---- pivot ------------------------------------------------------------
+    pivot_vals = ["gamma", "delta", "open_interest", "volume",
+                  "implied_volatility"]
+    idx = ["strike", "expiration"]
+
+    if "option_type" not in df.columns:
+        logger.error("prepare_chain: option_type column missing")
+        return pd.DataFrame()
+
+    pivoted = df.pivot_table(
+        index=idx,
+        columns="option_type",
+        values=pivot_vals,
+        aggfunc="first",
+    ).reset_index()
+
+    # flatten multi-level columns ->  "call_gamma", "put_gamma", etc.
+    pivoted.columns = [
+        f"{col[1]}_{col[0]}" if col[1] else col[0]
+        for col in pivoted.columns
+    ]
+
+    # ---- rename verbose column names --------------------------------------
+    rename_map = {}
+    for col in pivoted.columns:
+        lower = col.lower()
+        if "open_interest" in lower or lower.endswith("_oi"):
+            rename_map[col] = col.replace("open_interest", "oi")
+        if "implied_volatility" in lower:
+            rename_map[col] = col.replace("implied_volatility", "iv")
+    if rename_map:
+        pivoted = pivoted.rename(columns=rename_map)
+
+    # ensure every required output column exists
+    required_cols = [
+        "call_gamma", "put_gamma",
+        "call_delta", "put_delta",
+        "call_oi", "put_oi",
+        "call_vol", "put_vol",
+        "call_iv", "put_iv",
+    ]
+    for col in required_cols:
+        if col not in pivoted.columns:
+            pivoted[col] = 0.0
+
+    # ---- keep only rows with non-NaN call+put data ------------------------
+    before = len(pivoted)
+    pivoted = pivoted.dropna(subset=required_cols, how="any")
+    after = len(pivoted)
+    if after < before:
+        logger.info("prepare_chain: dropped %d rows without both call/put data",
+                    before - after)
+
+    # ---- dte column -------------------------------------------------------
+    try:
+        pivoted["expiration"] = pd.to_datetime(pivoted["expiration"])
+        today = pd.Timestamp.now(tz=pivoted["expiration"].dt.tz).normalize() \
+            if pivoted["expiration"].dt.tz is not None else pd.Timestamp.now().normalize()
+        pivoted["dte"] = (pivoted["expiration"] - today).dt.days
+    except Exception:
+        pivoted["dte"] = 0
+
+    out_cols = (["strike", "expiration", "dte"]
+                + required_cols)
+    result = pivoted[out_cols].copy()
+    logger.info("prepare_chain: %d rows (%.0f DTEs range %d–%d)",
+                len(result),
+                result["dte"].nunique(),
+                int(result["dte"].min()),
+                int(result["dte"].max()))
+    return result
+
+
+# ---------------------------------------------------------------------------
+# calc_walls
+# ---------------------------------------------------------------------------
+
+def calc_walls(df: pd.DataFrame, spot: float = None) -> dict:
+    """
+    Group by strike, calculate OI-based and volume-based GEX walls.
+
+    Returns
+    -------
+    dict with keys:
+        CALL_WALL_OI, PUT_WALL_OI, CALL_WALL_VOL, PUT_WALL_VOL,
+        zero_mcall, zero_mput, mpos_oi, mneg_oi
+    """
+    if df is None or df.empty or spot is None or spot == 0.0:
+        logger.warning("calc_walls: empty data or spot=0")
+        return {"CALL_WALL_OI": 0.0, "PUT_WALL_OI": 0.0,
+                "CALL_WALL_VOL": 0.0, "PUT_WALL_VOL": 0.0,
+                "zero_mcall": 0.0, "zero_mput": 0.0,
+                "mpos_oi": 0.0, "mneg_oi": 0.0}
+
+    grouped = df.groupby("strike", as_index=False).agg({
+        "call_gamma": "sum",
+        "put_gamma": "sum",
+        "call_oi": "sum",
+        "put_oi": "sum",
+        "call_vol": "sum",
+        "put_vol": "sum",
+    })
+
+    # --- GEX (OI-based) ----------------------------------------------------
+    grouped["call_gex"] = grouped["call_gamma"] * grouped["call_oi"] * spot * 0.01
+    grouped["put_gex"]  = grouped["put_gamma"]  * grouped["put_oi"]  * spot * 0.01
+
+    # --- GEX (volume-based) ------------------------------------------------
+    grouped["call_gex_v"] = grouped["call_gamma"] * grouped["call_vol"] * spot * 0.01
+    grouped["put_gex_v"]  = grouped["put_gamma"]  * grouped["put_vol"]  * spot * 0.01
+
+    # --- Walls -------------------------------------------------------------
+    def _strike_at_max(s):
+        """Return strike where series s is maximised (or 0 if empty)."""
+        if s.isna().all():
+            return 0.0
+        return float(grouped.loc[s.idxmax(), "strike"])
+
+    call_wall_oi = _strike_at_max(grouped["call_gex"])
+    put_wall_oi  = _strike_at_max(grouped["put_gex"].abs())
+    call_wall_vol = _strike_at_max(grouped["call_gex_v"])
+    put_wall_vol  = _strike_at_max(grouped["put_gex_v"].abs())
+
+    # --- zero_mcall / zero_mput -------------------------------------------
+    # Sorted cumulative call/put GEX; find the first strike where each starts
+    grouped_sorted = grouped.sort_values("strike").reset_index(drop=True)
+    grouped_sorted["cum_call_gex"] = grouped_sorted["call_gex"].cumsum()
+    grouped_sorted["cum_put_gex"]  = grouped_sorted["put_gex"].cumsum()
+
+    # zero_mcall = first strike with positive cumulative call GEX
+    pos_call = grouped_sorted.loc[grouped_sorted["cum_call_gex"] > 0, "strike"]
+    zero_mcall = float(pos_call.iloc[0]) if not pos_call.empty else 0.0
+
+    # zero_mput = first strike with negative cumulative put GEX
+    neg_put = grouped_sorted.loc[grouped_sorted["cum_put_gex"] < 0, "strike"]
+    zero_mput = float(neg_put.iloc[0]) if not neg_put.empty else 0.0
+
+    # --- mpos_oi / mneg_oi -------------------------------------------------
+    net_gex_oi = grouped_sorted["call_gex"] + grouped_sorted["put_gex"]
+    mpos_oi = _strike_at_max(net_gex_oi)
+    mneg_oi = _strike_at_max(-net_gex_oi)  # most negative (abs max)
+
+    logger.info("calc_walls: CALL_WALL=%.1f PUT_WALL=%.1f "
+                "zero_mcall=%.1f zero_mput=%.1f",
+                call_wall_oi, put_wall_oi, zero_mcall, zero_mput)
+
+    return {
+        "CALL_WALL_OI": call_wall_oi,
+        "PUT_WALL_OI": put_wall_oi,
+        "CALL_WALL_VOL": call_wall_vol,
+        "PUT_WALL_VOL": put_wall_vol,
+        "zero_mcall": zero_mcall,
+        "zero_mput": zero_mput,
+        "mpos_oi": mpos_oi,
+        "mneg_oi": mneg_oi,
+    }
+
+
+# ---------------------------------------------------------------------------
+# calc_gex_curve_levels
+# ---------------------------------------------------------------------------
+
+def calc_gex_curve_levels(df: pd.DataFrame, spot_ref: float) -> dict:
+    """
+    Group by strike, calculate net_gex by OI and volume.
+
+    Parameters
+    ----------
+    df : pd.DataFrame
+        Processed chain (output of prepare_chain).
+    spot_ref : float
+        Reference underlying price.
+
+    Returns
+    -------
+    dict with keys: gamma_flip_dinamico, major_pos_vol, major_neg_vol
+    """
+    if df is None or df.empty or spot_ref == 0.0:
+        logger.warning("calc_gex_curve_levels: empty data or spot=0")
+        return {"gamma_flip_dinamico": 0.0, "major_pos_vol": 0.0,
+                "major_neg_vol": 0.0}
+
+    grouped = df.groupby("strike", as_index=False).agg({
+        "call_gamma": "sum",
+        "put_gamma": "sum",
+        "call_oi": "sum",
+        "put_oi": "sum",
+        "call_vol": "sum",
+        "put_vol": "sum",
+    })
+
+    # --- GEX by OI ---------------------------------------------------------
+    grouped["call_gex"]   = grouped["call_gamma"] * grouped["call_oi"] * spot_ref * 0.01
+    grouped["put_gex"]    = grouped["put_gamma"]  * grouped["put_oi"]  * spot_ref * 0.01
+    grouped["net_gex_oi"] = grouped["call_gex"] + grouped["put_gex"]
+
+    # --- GEX by volume -----------------------------------------------------
+    grouped["call_gex_v"]   = grouped["call_gamma"] * grouped["call_vol"] * spot_ref * 0.01
+    grouped["put_gex_v"]    = grouped["put_gamma"]  * grouped["put_vol"]  * spot_ref * 0.01
+    grouped["net_gex_vol"]  = grouped["call_gex_v"] + grouped["put_gex_v"]
+
+    # --- gamma_flip_dinamico via cumsum of net_gex_oi ----------------------
+    grouped_sorted = grouped.sort_values("strike").reset_index(drop=True)
+    grouped_sorted["cum_net_gex"] = grouped_sorted["net_gex_oi"].cumsum()
+    gamma_flip, crossed = _zero_cross_x(
+        grouped_sorted["strike"].values,
+        grouped_sorted["cum_net_gex"].values,
+    )
+    if not crossed:
+        gamma_flip = 0.0
+
+    # --- major_pos_vol / major_neg_vol ------------------------------------
+    def _strike_at(sr):
+        if sr.isna().all():
+            return 0.0
+        return float(grouped_sorted.loc[sr.idxmax(), "strike"])
+
+    major_pos_vol = _strike_at(grouped_sorted["net_gex_vol"])
+    # most negative = idxmin
+    if grouped_sorted["net_gex_vol"].isna().all():
+        major_neg_vol = 0.0
+    else:
+        major_neg_vol = float(grouped_sorted.loc[
+            grouped_sorted["net_gex_vol"].idxmin(), "strike"])
+
+    logger.info("calc_gex_curve_levels: gamma_flip_dinamico=%.1f "
+                "major_pos=%.1f major_neg=%.1f",
+                gamma_flip, major_pos_vol, major_neg_vol)
+    return {
+        "gamma_flip_dinamico": gamma_flip,
+        "major_pos_vol": major_pos_vol,
+        "major_neg_vol": major_neg_vol,
+    }
+
+
+# ---------------------------------------------------------------------------
+# calc_structural_levels
+# ---------------------------------------------------------------------------
+
+def calc_structural_levels(df: pd.DataFrame, spot_ref: float) -> dict:
+    """
+    Group by strike with both OI-based and volume-based columns.
+
+    Filters strikes within +/- 15 % of spot, applies PERCENTIL_LIQ liquidity
+    threshold, and finds structural flip levels.
+
+    Returns
+    -------
+    dict with keys: zero_gamma, gamma_flip_estrutural, delta_flip_oi
+    """
+    if df is None or df.empty or spot_ref == 0.0:
+        logger.warning("calc_structural_levels: empty data or spot=0")
+        return {"zero_gamma": 0.0, "gamma_flip_estrutural": 0.0,
+                "delta_flip_oi": 0.0}
+
+    grouped = df.groupby("strike", as_index=False).agg({
+        "call_gamma": "sum",
+        "put_gamma": "sum",
+        "call_delta": "sum",
+        "put_delta": "sum",
+        "call_oi": "sum",
+        "put_oi": "sum",
+        "call_vol": "sum",
+        "put_vol": "sum",
+    })
+
+    # --- OI-based ----------------------------------------------------------
+    grouped["call_gex"]   = grouped["call_gamma"] * grouped["call_oi"] * spot_ref * 0.01
+    grouped["put_gex"]    = grouped["put_gamma"]  * grouped["put_oi"]  * spot_ref * 0.01
+    grouped["net_gex_oi"] = grouped["call_gex"] + grouped["put_gex"]
+
+    # --- Volume-based ------------------------------------------------------
+    grouped["call_gex_v"]  = grouped["call_gamma"] * grouped["call_vol"] * spot_ref * 0.01
+    grouped["put_gex_v"]   = grouped["put_gamma"]  * grouped["put_vol"]  * spot_ref * 0.01
+    grouped["net_gex_vol"] = grouped["call_gex_v"] + grouped["put_gex_v"]
+
+    # --- Filter: +/- 15 % of spot -----------------------------------------
+    lower, upper = spot_ref * 0.85, spot_ref * 1.15
+    mask = (grouped["strike"] >= lower) & (grouped["strike"] <= upper)
+    filtered = grouped.loc[mask].copy()
+    if filtered.empty:
+        logger.warning("calc_structural_levels: no strikes within +/- 15%% of %.2f",
+                       spot_ref)
+        return {"zero_gamma": 0.0, "gamma_flip_estrutural": 0.0,
+                "delta_flip_oi": 0.0}
+
+    # --- Liquidity filter: top (1 - PERCENTIL_LIQ) by total volume --------
+    filtered["total_vol"] = filtered["call_vol"] + filtered["put_vol"]
+    vol_threshold = filtered["total_vol"].quantile(1.0 - PERCENTIL_LIQ)
+    filtered = filtered.loc[filtered["total_vol"] >= vol_threshold].copy()
+    if filtered.empty:
+        logger.warning("calc_structural_levels: empty after PERCENTIL_LIQ=%.2f "
+                       "filter", PERCENTIL_LIQ)
+        return {"zero_gamma": 0.0, "gamma_flip_estrutural": 0.0,
+                "delta_flip_oi": 0.0}
+
+    filtered.sort_values("strike", inplace=True)
+
+    # --- zero_gamma (volume-based net_gex) ---------------------------------
+    zg, zg_crossed = _zero_cross_x(
+        filtered["strike"].values,
+        filtered["net_gex_vol"].values,
+    )
+    zero_gamma = zg if zg_crossed else 0.0
+
+    # --- gamma_flip_estrutural (cumsum OI-based net_gex) -------------------
+    filtered["cum_net_gex_oi"] = filtered["net_gex_oi"].cumsum()
+    gfe, gfe_crossed = _zero_cross_x(
+        filtered["strike"].values,
+        filtered["cum_net_gex_oi"].values,
+    )
+    gamma_flip_estrutural = gfe if gfe_crossed else 0.0
+
+    # --- delta_flip_oi (cumsum of OI-weighted delta) ----------------------
+    filtered["net_delta_oi"] = (
+        filtered["call_delta"] * filtered["call_oi"]
+        + filtered["put_delta"] * filtered["put_oi"]
+    )
+    filtered["cum_net_delta_oi"] = filtered["net_delta_oi"].cumsum()
+    dfo, dfo_crossed = _zero_cross_x(
+        filtered["strike"].values,
+        filtered["cum_net_delta_oi"].values,
+    )
+    delta_flip_oi = dfo if dfo_crossed else 0.0
+
+    logger.info("calc_structural_levels: zero_gamma=%.1f "
+                "gamma_flip_estrutural=%.1f delta_flip_oi=%.1f",
+                zero_gamma, gamma_flip_estrutural, delta_flip_oi)
+    return {
+        "zero_gamma": zero_gamma,
+        "gamma_flip_estrutural": gamma_flip_estrutural,
+        "delta_flip_oi": delta_flip_oi,
+    }
+
+
+# ---------------------------------------------------------------------------
+# calc_gex_levels  (wrapper)
+# ---------------------------------------------------------------------------
+
+def calc_gex_levels(df: pd.DataFrame, spot: float,
+                    dte_filter: int = None) -> dict:
+    """
+    Wrapper calling calc_walls, calc_gex_curve_levels, calc_structural_levels.
+
+    *zero_gamma* resolution (first non-zero wins):
+        1. structural -> 2. dinâmico -> 3. walls (zero_mcall / zero_mput)
+    Also computes per-strike net_gex_vol arrays and z_mlgamma / z_msgamma.
+
+    Parameters
+    ----------
+    df : pd.DataFrame
+        Processed chain.
+    spot : float
+        Spot price.
+    dte_filter : int or None
+        If not None, keep only rows where dte <= dte_filter.
+
+    Returns
+    -------
+    dict
+        Merged result from sub-calculations plus z_mlgamma, z_msgamma.
+    """
+    if df is None or df.empty or spot == 0.0:
+        logger.warning("calc_gex_levels: empty data or spot=0")
+        return _empty_result()
+
+    if dte_filter is not None:
+        df_f = df.loc[df["dte"] <= dte_filter].copy()
+    else:
+        df_f = df.copy()
+
+    if df_f.empty:
+        logger.warning("calc_gex_levels: empty after dte_filter=%s", dte_filter)
+        return _empty_result()
+
+    walls = calc_walls(df_f, spot)
+    curve = calc_gex_curve_levels(df_f, spot)
+    structural = calc_structural_levels(df_f, spot)
+
+    # ---- zero_gamma fallback chain ----------------------------------------
+    zg = structural.get("zero_gamma", 0.0)
+    if zg == 0.0:
+        zg = curve.get("gamma_flip_dinamico", 0.0)
+    if zg == 0.0:
+        zg = walls.get("zero_mcall", 0.0) or walls.get("zero_mput", 0.0)
+
+    # ---- per-strike arrays for z_mlgamma / z_msgamma ---------------------
+    grouped = df_f.groupby("strike", as_index=False).agg({
+        "call_gamma": "sum",
+        "put_gamma": "sum",
+        "call_oi": "sum",
+        "put_oi": "sum",
+        "call_vol": "sum",
+        "put_vol": "sum",
+    })
+    grouped["call_gex"] = grouped["call_gamma"] * grouped["call_oi"] * spot * 0.01
+    grouped["put_gex"]  = grouped["put_gamma"]  * grouped["put_oi"]  * spot * 0.01
+    grouped["net_gex_oi"]  = grouped["call_gex"] + grouped["put_gex"]
+    grouped["net_gex_vol"] = (
+        grouped["call_gamma"] * grouped["call_vol"] * spot * 0.01
+        + grouped["put_gamma"] * grouped["put_vol"] * spot * 0.01
+    )
+    grouped.sort_values("strike", inplace=True)
+    grouped["cum_net_gex"] = grouped["net_gex_oi"].cumsum()
+
+    def _strike_at(sr):
+        if sr.isna().all():
+            return 0.0
+        return float(grouped.loc[sr.idxmax(), "strike"])
+
+    z_mlgamma = _strike_at(grouped["cum_net_gex"])   # max cum
+    if not grouped["cum_net_gex"].isna().all():
+        z_msgamma = float(grouped.loc[grouped["cum_net_gex"].idxmin(), "strike"])
+    else:
+        z_msgamma = 0.0
+
+    net_gex_vol_total = float(grouped["net_gex_vol"].sum())
+
+    result = {
+        **walls,
+        **curve,
+        **structural,
+        "z_mlgamma": z_mlgamma,
+        "z_msgamma": z_msgamma,
+        "zero_gamma": zg,
+        "net_gex_vol": net_gex_vol_total,
+        # Normalise key names to lowercase-with-underscores
+        "CALL_WALL_OI": walls.get("CALL_WALL_OI", 0.0),
+        "PUT_WALL_OI": walls.get("PUT_WALL_OI", 0.0),
+        "CALL_WALL_VOL": walls.get("CALL_WALL_VOL", 0.0),
+        "PUT_WALL_VOL": walls.get("PUT_WALL_VOL", 0.0),
+    }
+    return result
+
+
+# ---------------------------------------------------------------------------
+# calc_dex_levels
+# ---------------------------------------------------------------------------
+
+def calc_dex_levels(df: pd.DataFrame, spot: float,
+                    dte_filter: int = 0) -> dict:
+    """
+    Calculate delta exposure (DEX) levels for a given DTE subset.
+
+    Parameters
+    ----------
+    df : pd.DataFrame
+        Processed chain.
+    spot : float
+        Spot price (used for logging only, not in DEX formulas).
+    dte_filter : int
+        Maximum DTE to include (default 0 = 0DTE only).  Pass None for all.
+
+    Returns
+    -------
+    dict with keys:
+        agg_call_dex, agg_put_dex, net_dex, net_call_dex, net_put_dex
+    """
+    if df is None or df.empty or spot == 0.0:
+        logger.warning("calc_dex_levels: empty data or spot=0")
+        return {"agg_call_dex": 0.0, "agg_put_dex": 0.0,
+                "net_dex": 0.0, "net_call_dex": 0.0, "net_put_dex": 0.0}
+
+    if dte_filter is not None:
+        df_f = df.loc[df["dte"] <= dte_filter].copy()
+    else:
+        df_f = df.copy()
+
+    if df_f.empty:
+        logger.warning("calc_dex_levels: empty after dte_filter=%s", dte_filter)
+        return {"agg_call_dex": 0.0, "agg_put_dex": 0.0,
+                "net_dex": 0.0, "net_call_dex": 0.0, "net_put_dex": 0.0}
+
+    # agg_call_dex / agg_put_dex = Sum(delta * OI)   (OI-based)
+    agg_call_dex = float((df_f["call_delta"] * df_f["call_oi"]).sum())
+    agg_put_dex  = float((df_f["put_delta"]  * df_f["put_oi"]).sum())
+
+    # net_dex = Sum(call_vol * delta * 100) + Sum(put_vol * delta * 100)
+    #          ^^^^^ volume-based, not OI  ^^^^^
+    net_call_dex = float((df_f["call_vol"] * df_f["call_delta"] * 100.0).sum())
+    net_put_dex  = float((df_f["put_vol"]  * df_f["put_delta"]  * 100.0).sum())
+    net_dex = net_call_dex + net_put_dex
+
+    logger.info("calc_dex_levels(dte<=%s): agg_call=%.0f agg_put=%.0f "
+                "net_dex=%.0f", dte_filter, agg_call_dex, agg_put_dex, net_dex)
+    return {
+        "agg_call_dex": agg_call_dex,
+        "agg_put_dex": agg_put_dex,
+        "net_dex": net_dex,
+        "net_call_dex": net_call_dex,
+        "net_put_dex": net_put_dex,
+    }
+
+
+# ---------------------------------------------------------------------------
+# calc_overnight_levels
+# ---------------------------------------------------------------------------
+
+def calc_overnight_levels(df: pd.DataFrame, spot: float) -> dict:
+    """
+    Calculate levels considering **all** DTEs (overnight / multi-expiry view).
+
+    Returns
+    -------
+    dict with keys:
+        o_mlgamma, o_msgamma, one_mcall, one_mput, one_agg_dex
+    """
+    if df is None or df.empty or spot == 0.0:
+        logger.warning("calc_overnight_levels: empty data or spot=0")
+        return {"o_mlgamma": 0.0, "o_msgamma": 0.0,
+                "one_mcall": 0.0, "one_mput": 0.0, "one_agg_dex": 0.0}
+
+    # Aggregate all DTEs
+    grouped = df.groupby("strike", as_index=False).agg({
+        "call_gamma": "sum",
+        "put_gamma": "sum",
+        "call_delta": "sum",
+        "put_delta": "sum",
+        "call_oi": "sum",
+        "put_oi": "sum",
+        "call_vol": "sum",
+        "put_vol": "sum",
+    })
+
+    # --- GEX ---------------------------------------------------------------
+    grouped["call_gex"] = grouped["call_gamma"] * grouped["call_oi"] * spot * 0.01
+    grouped["put_gex"]  = grouped["put_gamma"]  * grouped["put_oi"]  * spot * 0.01
+    grouped["net_gex_oi"] = grouped["call_gex"] + grouped["put_gex"]
+
+    grouped.sort_values("strike", inplace=True)
+    grouped["cum_net_gex"] = grouped["net_gex_oi"].cumsum()
+
+    def _strike_at(sr):
+        if sr.isna().all():
+            return 0.0
+        return float(grouped.loc[sr.idxmax(), "strike"])
+
+    # o_mlgamma = strike of maximum cumulative net gex
+    o_mlgamma = _strike_at(grouped["cum_net_gex"])
+
+    # o_msgamma = strike of minimum cumulative net gex
+    if grouped["cum_net_gex"].isna().all():
+        o_msgamma = 0.0
+    else:
+        o_msgamma = float(grouped.loc[grouped["cum_net_gex"].idxmin(), "strike"])
+
+    # one_mcall / one_mput = max single-strike call/put GEX
+    one_mcall = _strike_at(grouped["call_gex"])
+    # put_gex is negative → idxmin gives the most negative (largest absolute wall)
+    if grouped["put_gex"].isna().all():
+        one_mput = 0.0
+    else:
+        one_mput = float(grouped.loc[grouped["put_gex"].idxmin(), "strike"])
+
+    # one_agg_dex = total aggregate delta exposure
+    agg_call_dex = float((grouped["call_delta"] * grouped["call_oi"]).sum())
+    agg_put_dex  = float((grouped["put_delta"]  * grouped["put_oi"]).sum())
+    one_agg_dex  = agg_call_dex + agg_put_dex
+
+    logger.info("calc_overnight_levels: o_mlgamma=%.1f o_msgamma=%.1f "
+                "one_mcall=%.1f one_mput=%.1f one_agg_dex=%.0f",
+                o_mlgamma, o_msgamma, one_mcall, one_mput, one_agg_dex)
+    return {
+        "o_mlgamma": o_mlgamma,
+        "o_msgamma": o_msgamma,
+        "one_mcall": one_mcall,
+        "one_mput": one_mput,
+        "one_agg_dex": one_agg_dex,
+    }
